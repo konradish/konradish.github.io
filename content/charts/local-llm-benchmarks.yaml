@@ -33,7 +33,7 @@ charts:
   kind: bars
   unit: tokens/s
   decimals: 1
-  caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s for the 35B model at 64K\_context on the 8\_GB card."
+  caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s from an empty context for the 35B model on the 8\_GB card."
   data: data/hydra-ledger.jsonl
   rows:
   - label: Q4_K_M
@@ -53,7 +53,7 @@ charts:
   - {say: Each step up in quant costs 6 to 14% of write speed, path: README.md, line: 30}
   - {say: Tokens/s, path: README.md, line: 27}
   - {say: the 35B model, path: README.md, line: 27}
-  - {say: "64K\_context", path: README.md, line: 16}
+  - {say: from an empty context, path: methodology.md, line: 10}
   - {say: "8\_GB card", path: README.md, line: 31}
   - {say: Q4_K_M, path: methodology.md, line: 36}
   - {say: Q5_K_XL, path: methodology.md, line: 37}

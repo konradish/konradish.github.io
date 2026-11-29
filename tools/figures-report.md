@@ -59,7 +59,9 @@ This is the pair the write-up names: "Pair at the same layer count: `N33-ub512` 
 
 ### 2. Write speed at each quant
 
-Caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s for the 35B model at 64K context on the 8 GB card." The first sentence is `README.md` line 30, whole.
+Caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s from an empty context for the 35B model on the 8 GB card." The first sentence is `README.md` line 30, whole.
+
+The bars are `tg128`: writing 128 tokens from an empty context (`methodology.md` line 10). An earlier caption said "at 64K context". That named another measurement of the same four runs: with 65,000 tokens in the context they wrote 38.1, 34.7, 34.3 and 31.8 (`results/hydra-rtx2080-35b-a3b.md` line 129), and the steps there are 9.0%, 1.2% and 7.3%, so "6 to 14%" is true of the empty-context numbers only (12.5%, 6.2%, 14.5%).
 
 | Label | Printed | Value | Source |
 |---|---|---|---|
@@ -81,11 +83,11 @@ Each phrase is quoted from a line of the repository, and the script checks it is
 | "Prompt reading", "tokens/s", "the 35B model", "-ub 2048", "512" | `README.md` line 27 |
 | "RTX 2080 8 GB" | `README.md` line 5 |
 | "Each step up in quant costs 6 to 14% of write speed" | `README.md` line 30 |
-| "64K context" | `README.md` line 16 |
+| "from an empty context" | `methodology.md` line 10 |
 | "8 GB card" | `README.md` line 31 |
 | "Q4_K_M", "Q5_K_XL", "Q6_K", "Q8_0" | `methodology.md` lines 36 to 39 |
 
-The joining words are not quoted: "The", "on the", "for", "at".
+The joining words are not quoted: "The", "on the", "for".
 
 ### The numbers table
 

@@ -103,8 +103,11 @@ FILES = [{
             "kind": "bars",
             "unit": "tokens/s",
             "decimals": 1,
+            # tg128 is writing from an empty context (methodology.md line 10). These runs sit in the
+            # setup that holds a 64K context, but "at 64K context" would name another measurement:
+            # with 65,000 tokens in the context the same four runs wrote 38.1, 34.7, 34.3, 31.8.
             "caption": "Each step up in quant costs 6 to 14% of write speed. "
-                       "Tokens/s for the 35B model at 64K\u00a0context on the 8\u00a0GB card.",
+                       "Tokens/s from an empty context for the 35B model on the 8\u00a0GB card.",
             "data": LEDGER,
             "test": "tg128",
             "label": quant,
@@ -114,7 +117,7 @@ FILES = [{
                 ("Each step up in quant costs 6 to 14% of write speed", "README.md", 30),
                 ("Tokens/s", "README.md", 27),
                 ("the 35B model", "README.md", 27),
-                ("64K\u00a0context", "README.md", 16),
+                ("from an empty context", "methodology.md", 10),
                 ("8\u00a0GB card", "README.md", 31),
                 ("Q4_K_M", "methodology.md", 36),
                 ("Q5_K_XL", "methodology.md", 37),
