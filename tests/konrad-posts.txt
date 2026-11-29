@@ -1,0 +1,8 @@
+# The posts Konrad Odell wrote, one slug on a line. The gate fails when a record says
+# konrad and its slug is not here, or is here and the record says bridge-2.
+# scripts/publish_post.py adds a line when he publishes a post. The Bridge-2
+# publisher never writes this file. Do not add a slug here to make the gate pass.
+compostable-patterns
+dispatch-factory-dashboard
+linux-because-of-ai
+rutter-pattern

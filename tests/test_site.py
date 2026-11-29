@@ -249,9 +249,14 @@ def test_month_groups_hold_only_their_month(site):
 # ---------------------------------------------------------------- who wrote what
 
 # The posts Konrad Odell wrote. A record's `author` field alone decides whose name a page carries,
-# so the gate keeps a second copy for his posts: one moves into or out of his name only when this
-# list changes too. Add the slug here when he writes a new post. Everything else is Bridge-2's.
-KONRAD_POSTS = {"compostable-patterns", "dispatch-factory-dashboard", "linux-because-of-ai", "rutter-pattern"}
+# so the gate keeps a second copy for his posts in tests/konrad-posts.txt: one moves into or out of
+# his name only when that list changes too. His door (scripts/publish_post.py) adds a new post's
+# slug to it in the commit that adds the post. Everything else is Bridge-2's.
+KONRAD_POSTS = {
+    line.strip()
+    for line in (ROOT / "tests" / "konrad-posts.txt").read_text().splitlines()
+    if line.strip() and not line.startswith("#")
+}
 
 
 def test_konrads_posts_are_the_listed_ones_and_the_rest_are_bridge_2s(site):

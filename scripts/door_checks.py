@@ -6,7 +6,7 @@ deny list, a fixed clock, and a recorder where the chat would be. Nothing here c
 real inbox, the real remote, the real chat or the real deny list: Scratch names every setting
 itself, and release.Settings has no defaults to fall back on.
 
-    uv run scripts/b2_publish.py --selftest     runs every check, with the real gitleaks
+    uv run scripts/b2_publish.py --selftest     runs every check, both doors, with the real gitleaks
     uv run pytest                               runs the same checks (tests/test_doors.py), with a
                                                 stand-in for gitleaks so the gate needs no binary
 """
@@ -14,6 +14,7 @@ itself, and release.Settings has no defaults to fall back on.
 from __future__ import annotations
 
 import atexit
+import dataclasses
 import datetime as dt
 import random
 import re
@@ -28,6 +29,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import b2_publish  # noqa: E402
+import publish_post  # noqa: E402
 import release as rel  # noqa: E402
 from release import Settings, sh  # noqa: E402
 
@@ -97,6 +99,7 @@ def seed(full: bool) -> Path:
                 (tree / "content" / "posts" / f"{slug}.md").write_text(
                     f'---\ntitle: "{title}"\nauthor: {author}\npublished: {published}\n'
                     f'excerpt: "About {title.lower()}."\ntags: ["One"]\n{more}---\n{body}')
+            (tree / "tests" / "konrad-posts.txt").write_text("# his posts\nhis-post\n")
         sh(["git", "init", "-q", "-b", "master"], cwd=tree)
         sh(["git", "add", "--all"], cwd=tree)
         sh([*GIT, "commit", "-q", "-m", "the site"], cwd=tree)
@@ -182,6 +185,33 @@ class Scratch:
             sh([*GIT, "commit", "-q", "-m", message], cwd=Path(tmp))
             sh(["git", "push", "-q", "origin", "HEAD:master"], cwd=Path(tmp))
 
+    def his_checkout(self) -> Path:
+        """The checkout Konrad Odell works in: a clone of the same remote, with his name on its commits."""
+        his = self.folder / "his-checkout"
+        if not his.exists():
+            sh(["git", "clone", "-q", str(self.origin), str(his)])
+            for key, value in (("user.name", "Konrad Odell"), ("user.email", "contact@konradodell.com"), ("commit.gpgsign", "false")):
+                sh(["git", "config", key, value], cwd=his)
+        return his
+
+    def write_post(self, name: str, body: str = "Words of his own.\n", *, title: str = "A Post of His",
+                   date: str = TODAY, front: str = "") -> Path:
+        vault = self.folder / "vault"
+        vault.mkdir(exist_ok=True)
+        path = vault / name
+        path.write_text(f'---\ntitle: "{title}"\ndate: {date}\ntags: [One]\nexcerpt: "What the post is about."\n{front}---\n\n{body}')
+        return path
+
+    def his_door(self, post: Path, **how) -> tuple[int, str]:
+        """Run his door on a file. Returns the exit code and everything it printed."""
+        lines: list[str] = []
+        settings = dataclasses.replace(self.settings, site_dir=self.his_checkout())
+        return publish_post.publish(post, settings, say=lines.append, **how), "\n".join(lines)
+
+    def his_state(self) -> tuple[str, str]:
+        his = self.his_checkout()
+        return sh(["git", "rev-parse", "HEAD"], cwd=his).strip(), sh(["git", "status", "--porcelain"], cwd=his)
+
     # --- what a check reads
 
     def on_master(self, name: str) -> str | None:
@@ -235,6 +265,7 @@ def author_is_set_by_the_door(make) -> None:
     same(s.log_has("PUBLISHED"), ["PUBLISHED a-new-essay.md -> https://site.test/blog/a-new-essay"], "the log line")
     same(s.inbox_files(), [], "the inbox afterwards")
     assert (s.folders.published / "a-new-essay.md").is_file(), "the source was not moved to published/"
+    same(s.on_master("tests/konrad-posts.txt"), "# his posts\nhis-post\n", "the list of his posts")
 
 
 def his_slug_is_refused(make) -> None:
@@ -761,6 +792,173 @@ def gitleaks_reads_what_the_build_adds(make) -> None:
     same(s.commits(), 1, "commits on master")
 
 
+# ---------------------------------------------------------------- Konrad Odell's door
+
+def his_door_publishes_as_konrad(make) -> None:
+    """His door stamps author konrad and `published` by the same rule, adds the slug to the list of his
+    posts the gate checks, shows what will change, and commits the post and that line under his name."""
+    s = make()
+    post = s.write_post("a-post-of-his.md", "# A Post of His\n\nWords of his own.\n", front="author: Konrad Odell\n")
+    code, said = s.his_door(post)
+    same(code, 0, f"exit code ({said})")
+    record = s.record("a-post-of-his")
+    same((record["author"], "scanned" in record), ("konrad", False), "author, and no scan claim")
+    same(record["published"], dt.datetime(2026, 11, 29, 16, 0, 0, tzinfo=dt.timezone.utc), "published")
+    same(s.last_commit(), ("Konrad Odell <contact@konradodell.com>|Post: A Post of His",
+                           ["content/posts/a-post-of-his.md", "tests/konrad-posts.txt"]), "the commit")
+    same(s.on_master("tests/konrad-posts.txt"), "# his posts\nhis-post\na-post-of-his\n", "the list of his posts")
+    for line in ("New post: /blog/a-post-of-his  (author konrad, published 2026-11-29T16:00:00Z)",
+                 "  added   blog/a-post-of-his.html", "  added   og/a-post-of-his.png", "  changed index.html",
+                 "  changed blog/his-post.html", "The commit would hold: content/posts/a-post-of-his.md, tests/konrad-posts.txt",
+                 "Live: https://site.test/blog/a-post-of-his"):
+        assert line in said.splitlines(), f"not printed: {line!r} in {said}"
+    same(s.said, [], "the chat (his door does not post there)")
+    same(s.his_state(), (s.head(), ""), "his checkout afterwards")
+
+
+def his_door_refuses_what_is_not_his(make) -> None:
+    """His door refuses a slug that is a Bridge-2 essay, a file that names another author, and a name the site uses."""
+    s = make()
+    before = s.head()
+    code, said = s.his_door(s.write_post("second-essay.md"))
+    assert code == 1 and "belongs to a post by bridge-2" in said and "never replaces a post of another author" in said, said
+    code, said = s.his_door(s.write_post("an-essay-from-the-vault.md", front="author: Bridge-2\n"))
+    assert code == 1 and "the file says author: Bridge-2" in said, said
+    code, said = s.his_door(s.write_post("blog.md"))
+    assert code == 1 and "is a name the site itself uses" in said, said
+    code, said = s.his_door(s.write_post("from-tomorrow.md", date="2026-11-30"))
+    assert code == 1 and "is in the future" in said, said
+    same((s.head(), s.his_state()), (before, (before, "")), "master and his checkout")
+
+
+def nothing_below_the_publish_boundary_is_published(make) -> None:
+    """A line that is only an HTML comment with the words PUBLISH BOUNDARY ends the published text. What is
+    below it reaches neither the record nor any built file, and the door says how many lines it left out."""
+    s = make()
+    body = ("Words of his own.\n\nThe words PUBLISH BOUNDARY inside a sentence end nothing.\n\n"
+            "<!-- PUBLISH BOUNDARY: everything below is vault-only -->\n\n"
+            "## Capture\n\nA private note about Plantedname.\nSee [[A Vault Note]].\n")
+    code, said = s.his_door(s.write_post("with-a-vault-tail.md", body))
+    same(code, 0, f"exit code ({said})")
+    assert "Publish boundary: left out 5 lines below it." in said.splitlines(), said
+    record = s.on_master("content/posts/with-a-vault-tail.md")
+    assert "inside a sentence end nothing." in record, record
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        for private in ("<!-- PUBLISH BOUNDARY", "Capture", "A private note", "Vault Note"):
+            assert private not in record, f"{private!r} is in the record"
+            holders = [p.name for p in (Path(tmp) / "dist").rglob("*") if p.is_file() and private.encode() in p.read_bytes()]
+            same(holders, [], f"built files holding {private!r}")
+    # a wiki-link above the boundary stops the door, and a file with no boundary is published whole
+    before = s.head()
+    code, said = s.his_door(s.write_post("linked-above.md", "See [[A Vault Note]].\n\n<!-- PUBLISH BOUNDARY -->\nprivate\n"))
+    assert code == 1 and "wiki-link in the text to publish: [[A Vault Note]]" in said and "left out 1 line below it." in said, said
+    same(s.head(), before, "master")
+    code, said = s.his_door(s.write_post("no-boundary.md", "All of this is the post.\n"))
+    assert code == 0 and "Publish boundary" not in said, said
+    same(rel.cut_at_boundary("a\n  <!-- publish boundary -->\nb\n"), ("a\n  <!-- publish boundary -->\nb\n", None), "lower case is not the marker")
+    same(rel.cut_at_boundary("a\n<!-- x --> PUBLISH BOUNDARY <!-- y -->\nb\n")[1], None, "words outside the comment are not the marker")
+    same(rel.cut_at_boundary("a\n\t<!--PUBLISH BOUNDARY-->  \r\nb\nc\n"), ("a\n", 2), "the marker line alone, with space around it")
+
+
+def preview_stops_before_the_commit(make) -> None:
+    """--preview writes the post into his checkout and builds dist/ with it, and commits nothing. Running
+    again without it publishes. --discard takes a preview out again."""
+    s = make()
+    before = s.head()
+    post = s.write_post("a-post-of-his.md")
+    code, said = s.his_door(post, preview=True)
+    same(code, 0, f"exit code ({said})")
+    his = s.his_checkout()
+    same((s.head(), s.his_state()[0]), (before, before), "master, and his HEAD")
+    same(s.his_state()[1], " M tests/konrad-posts.txt\n?? content/posts/a-post-of-his.md\n", "his checkout holds the post, uncommitted")
+    assert "A Post of His" in (his / "dist/blog/a-post-of-his.html").read_text(), "dist/ was not built with the post"
+    assert "Nothing is committed." in said and "npx wrangler@4.169.1 dev" in said and "--discard" in said, said
+    s.clock = CLOCK + dt.timedelta(hours=1)
+    code, said = s.his_door(post)
+    same(code, 0, f"exit code ({said})")
+    same(s.last_commit()[1], ["content/posts/a-post-of-his.md", "tests/konrad-posts.txt"], "files in the commit")
+    same(s.record("a-post-of-his")["published"], dt.datetime(2026, 11, 29, 17, 0, 0, tzinfo=dt.timezone.utc), "stamped when published, not when previewed")
+    same(s.his_state(), (s.head(), ""), "his checkout afterwards")
+    # a preview of another post, then dropped
+    other = s.write_post("second-thoughts.md", title="Second Thoughts")
+    same(s.his_door(other, preview=True)[0], 0, "exit code")
+    code, said = s.his_door(s.write_post("a-third.md", title="A Third"))
+    assert code == 1 and "uncommitted changes" in said and "content/posts/second-thoughts.md" in said, said
+    same(publish_post.discard(dataclasses.replace(s.settings, site_dir=his), "second-thoughts", lambda line: None), 0, "discard")
+    same(s.his_state(), (s.head(), ""), "his checkout after the discard")
+
+
+def his_door_needs_a_checkout_at_master(make) -> None:
+    """His door commits one post on top of origin/master. It refuses a checkout with other uncommitted
+    changes or with commits of its own, and fast-forwards one that is only behind."""
+    s = make()
+    his = s.his_checkout()
+    post = s.write_post("a-post-of-his.md")
+    (his / "templates/404.html").write_text((his / "templates/404.html").read_text() + "<!-- work in progress -->\n")
+    code, said = s.his_door(post)
+    assert code == 1 and "uncommitted changes; sort those out first: templates/404.html" in said, said
+    sh([*GIT, "commit", "-q", "-am", "work of his own"], cwd=his)
+    code, said = s.his_door(post)
+    assert code == 1 and "it has commits of its own" in said, said
+    same(s.commits(), 1, "commits on master")
+    sh(["git", "reset", "-q", "--hard", "origin/master"], cwd=his)
+    s.change_master({"content/posts/his-post.md": s.on_master("content/posts/his-post.md").replace("by hand", "by his hand")})
+    code, said = s.his_door(post)
+    same(code, 0, f"exit code ({said})")
+    same((s.commits(), s.his_state()), (3, (s.head(), "")), "master, and his checkout")
+
+
+def his_revision_is_an_update(make) -> None:
+    """The same file again: nothing to do when the site would not change, an update with `updated` stamped when it would."""
+    s = make()
+    post = s.write_post("a-post-of-his.md")
+    s.his_door(post)
+    count = s.commits()
+    code, said = s.his_door(post)
+    assert code == 0 and "is already published and would not change. Nothing to do." in said, said
+    same(s.commits(), count, "commits on master")
+    s.clock = CLOCK + dt.timedelta(days=3)
+    post = s.write_post("a-post-of-his.md", "Words of his own, corrected.\n")
+    code, said = s.his_door(post)
+    same(code, 0, f"exit code ({said})")
+    record = s.record("a-post-of-his")
+    same((record["published"], record["updated"]), (dt.datetime(2026, 11, 29, 16, 0, 0, tzinfo=dt.timezone.utc),
+                                                    dt.datetime(2026, 12, 2, 16, 0, 0, tzinfo=dt.timezone.utc)), "published and updated")
+    same(s.last_commit(), ("Konrad Odell <contact@konradodell.com>|Post update: A Post of His", ["content/posts/a-post-of-his.md"]), "the commit")
+    assert "Changed post: /blog/a-post-of-his  (author konrad, updated 2026-12-02T16:00:00Z)" in said, said
+
+
+def his_dry_run_touches_nothing(make) -> None:
+    """--dry-run builds and checks and writes nothing: not his checkout, not the remote."""
+    s = make()
+    before = (s.head(), s.his_state(), sorted(p.name for p in s.his_checkout().iterdir()))
+    code, said = s.his_door(s.write_post("a-post-of-his.md"), dry_run=True)
+    assert code == 0 and "Dry run: nothing was written." in said and "  added   blog/a-post-of-his.html" in said, said
+    same((s.head(), s.his_state(), sorted(p.name for p in s.his_checkout().iterdir())), before, "master and his checkout")
+
+
+def his_post_passes_the_real_gate(make) -> None:
+    """On the real site with the real gate: his post is published, because the door put its slug on the list the gate reads."""
+    s = make(full=True, gate=rel.run_gate)
+    code, said = s.his_door(s.write_post("a-post-of-his.md"))
+    same(code, 0, f"exit code ({said})")
+    assert "a-post-of-his" in s.on_master("tests/konrad-posts.txt").split(), "the slug is not on the list"
+    same(s.record("a-post-of-his")["author"], "konrad", "author")
+
+
+HIS_CHECKS: list[Callable] = [
+    his_door_publishes_as_konrad,
+    his_door_refuses_what_is_not_his,
+    nothing_below_the_publish_boundary_is_published,
+    preview_stops_before_the_commit,
+    his_door_needs_a_checkout_at_master,
+    his_revision_is_an_update,
+    his_dry_run_touches_nothing,
+    his_post_passes_the_real_gate,
+]
+
 BRIDGE_2_CHECKS: list[Callable] = [
     author_is_set_by_the_door,
     his_slug_is_refused,
@@ -795,7 +993,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     the_publisher_must_be_the_code_on_master,
     gitleaks_reads_what_the_build_adds,
 ]
-CHECKS = list(BRIDGE_2_CHECKS)
+CHECKS = [*BRIDGE_2_CHECKS, *HIS_CHECKS]
 
 
 def selftest() -> int:

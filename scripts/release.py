@@ -347,6 +347,7 @@ class Outcome:
     changes: "Changes | None" = None
     files: list[str] = field(default_factory=list)   # the source files the release wrote
     mapped: list[str] = field(default_factory=list)
+    front: dict = field(default_factory=dict)        # the record's front matter as stamped
 
 
 def source_date(value: object) -> dt.date:
@@ -387,14 +388,14 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
     return fm, text[m.end():]
 
 
-def cut_at_boundary(text: str) -> tuple[str, int]:
-    """The text above the publish boundary, and how many lines were left out (the boundary
-    line and everything after it). Without a boundary the text is returned whole."""
+def cut_at_boundary(text: str) -> tuple[str, int | None]:
+    """The text above the publish boundary, and how many lines below the boundary line were
+    left out. Without a boundary the text is returned whole, with None."""
     lines = text.splitlines(keepends=True)
     for index, line in enumerate(lines):
         if BOUNDARY.fullmatch(line.rstrip("\r\n")):
-            return "".join(lines[:index]), len(lines) - index
-    return text, 0
+            return "".join(lines[:index]), len(lines) - index - 1
+    return text, None
 
 
 def map_poem(body: str) -> tuple[str, int]:
@@ -621,6 +622,7 @@ def write_record(tree: Path, existing: Path | None, slug: str, front: dict, body
 # ---------------------------------------------------------------- the release
 
 def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = False, preview: bool = False,
+            show: Callable[[Outcome], None] | None = None,
             announce: Callable[[Outcome], None] | None = None) -> Outcome:
     """Take one post from a door to the live site. Returns what happened; raises Refused when
     the post is at fault and Parked when something else is. The checkout in settings.site_dir
@@ -753,7 +755,9 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
         stamp = ("published_time", front["published"]) if new else ("modified_time", front["updated"])
         needles = [build.typeset(source.title), f'article:{stamp[0]}" content="{build.iso(stamp[1])}"']
         outcome = Outcome("dry-run", slug, source.title, url, new, needles=needles, changes=changes, files=files,
-                          mapped=source.mapped)
+                          mapped=source.mapped, front=front)
+        if show is not None:
+            show(outcome)
         if dry_run:
             return outcome
 
