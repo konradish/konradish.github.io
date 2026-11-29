@@ -309,3 +309,36 @@ def test_explainer_words_are_the_tag_with_one_sentence_replaced():
         "essay_list": heading,
     }
     assert 'href="blog/' not in body, "the essay list must come from the records, not from the page"
+
+
+# ---------------------------------------------------------------- tag -> record -> built page
+
+def built_body(file: Path) -> str:
+    """What the build put inside the article's prose block."""
+    found = re.findall(r'<div class="col prose">\n(.*?)\n  </div>\n</article>', file.read_text(), re.S)
+    assert len(found) == 1
+    return found[0]
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_built_page_carries_the_record_body_byte_for_byte(site, slug):
+    """Python-Markdown passes the HTML bodies through untouched, so the page a visitor gets
+    holds the article served at the tag, changed only by the listed exceptions."""
+    front, body = record(slug)
+    built = built_body(site.dist / "blog" / f"{slug}.html")
+    if slug in HEROES:
+        hero, built = built.split("\n", 1)
+        assert hero == f'<img class="hero-image" src="/blog/{slug}/{HEROES[slug]}" alt="{front["title"]}">'
+    assert built == body
+
+
+def test_built_explainer_carries_the_record_body(site):
+    body = (ROOT / "content" / "bridge-2.md").read_text().split("---\n", 2)[2].rstrip("\n")
+    assert built_body(site.dist / "bridge-2.html") == body
+
+
+def test_address_list_is_what_the_tag_serves():
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import addresses
+    assert (ROOT / "tests" / "addresses.txt").read_text() == addresses.render(REF)
