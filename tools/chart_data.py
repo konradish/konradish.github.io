@@ -70,11 +70,6 @@ def micro_batch(run: dict) -> str:
     return f"-ub {flag.group(1) if flag else 512}"
 
 
-def quant(run: dict) -> str:
-    """The quant in a model's file name: Qwen3.6-35B-A3B-UD-Q4_K_M.gguf -> Q4_K_M."""
-    return re.fullmatch(r".*?-(?:UD-)?(Q\d\w*)\.gguf", run["model"]).group(1)
-
-
 FILES = [{
     "file": "local-llm-benchmarks.yaml",
     "work": "Local LLM benchmarks",
@@ -88,7 +83,7 @@ FILES = [{
             # The page's sentence says "one batch-size setting" and the bars are labelled with the flag.
             # "micro-batch" is his name for it, and ties the two. The flag is not spelled in the
             # caption: a browser may break a line after its hyphen.
-            "caption": "Prompt reading, tokens/s, by micro-batch. The 35B model on the RTX\u00a02080\u00a08\u00a0GB.",
+            "caption": "Prompt reading, tokens/s, by micro-batch. The\u00a035B model on the RTX\u00a02080\u00a08\u00a0GB.",
             "data": LEDGER,
             "test": "pp4096",
             "label": micro_batch,
@@ -102,34 +97,6 @@ FILES = [{
                 ("RTX\u00a02080\u00a08\u00a0GB", "README.md", 5),
                 ("512", "README.md", 27),
                 ("-ub 2048", "README.md", 27),
-            ],
-        },
-        {
-            # README.md line 30 and section 5 of the write-up: the best fitting split of each quant.
-            "id": "write-speed-by-quant",
-            "kind": "bars",
-            "unit": "tokens/s",
-            "decimals": 1,
-            # tg128 is writing from an empty context (methodology.md line 10). These runs sit in the
-            # setup that holds a 64K context, but "at 64K context" would name another measurement:
-            # with 65,000 tokens in the context the same four runs wrote 38.1, 34.7, 34.3, 31.8.
-            "caption": "Each step up in quant costs 6 to 14% of write speed. "
-                       "Tokens/s from an empty context for the 35B model on the 8\u00a0GB card.",
-            "data": LEDGER,
-            "test": "tg128",
-            "label": quant,
-            "runs": ["C64-n36-ub2048-kvf16", "C64-Q5XL-n37", "C64-Q6K-n37", "C64-Q80-n38"],
-            "printed": (CLIMB, 129),
-            "words": [
-                ("Each step up in quant costs 6 to 14% of write speed", "README.md", 30),
-                ("Tokens/s", "README.md", 27),
-                ("the 35B model", "README.md", 27),
-                ("from an empty context", "methodology.md", 10),
-                ("8\u00a0GB card", "README.md", 31),
-                ("Q4_K_M", "methodology.md", 36),
-                ("Q5_K_XL", "methodology.md", 37),
-                ("Q6_K", "methodology.md", 38),
-                ("Q8_0", "methodology.md", 39),
             ],
         },
     ],

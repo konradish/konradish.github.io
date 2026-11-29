@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from bs4 import BeautifulSoup
 
 import build
 import charts
@@ -317,6 +318,24 @@ def test_a_home_page_with_no_chart_files_builds_without_charts(tree):
     assert "<svg" not in (tree.parent / "out" / "index.html").read_text()
 
 
+def test_two_charts_under_one_entry_start_their_bars_on_one_line(site, tree):
+    """The label column is the widest label of the entry, so the charts of an entry share a baseline."""
+    def second(data):
+        more = copy.deepcopy(data["charts"][0])
+        more["id"] = "with-a-wider-label"
+        more["rows"][0]["label"] = "micro-batch"
+        more["words"] = [word for word in more["words"] if word["say"] != "512"]
+        data["charts"].append(more)
+
+    change(tree, second)
+    build.build(content=tree, out=tree.parent / "out")
+    page = BeautifulSoup((tree.parent / "out" / "index.html").read_text(), "html.parser")
+    one, two = (figure.svg for figure in page.select("figure.chart"))
+    alone = site.pages["/"].select_one("figure.chart").svg   # the first chart as the real page draws it
+    assert bars_of(one)[0] == bars_of(two)[0] > bars_of(alone)[0]
+    assert [text.get_text() for text in two.find_all("text")][0] == "micro-batch"
+
+
 def drop_source(data): del data["charts"][0]["rows"][0]["source"]
 def drop_line(data): del data["charts"][0]["rows"][1]["source"]["line"]
 def drop_table_source(data): del data["table"][0]["source"]
@@ -399,5 +418,3 @@ def test_the_generator_refuses_a_recipe_the_repository_does_not_bear_out():
     assert not chart_data.stands_alone("48", "48.2 (Q4_K_M) to 42.1")
     assert chart_data.micro_batch({"flags": "-ngl 99 --n-cpu-moe 33 -b 4096 -ub 2048"}) == "-ub 2048"
     assert chart_data.micro_batch({"flags": "-ngl 99 --n-cpu-moe 33 -fa on"}) == "-ub 512"
-    assert chart_data.quant({"model": "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf"}) == "Q5_K_XL"
-    assert chart_data.quant({"model": "Qwen3.6-35B-A3B-Q8_0.gguf"}) == "Q8_0"

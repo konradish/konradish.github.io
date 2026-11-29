@@ -8,13 +8,13 @@
 work: Local LLM benchmarks
 repo: https://github.com/konradish/local-llm-benchmarks
 commit: cc15dd6a04ea50d4d281d40948f6a3e56da4edbb
-seal: 9955478ba9597ca1fbc4c750cac2d549d38a44d28c080531eec5b1e9501c2fac
+seal: ab21808cdc445c59617748af488f14a33d06ae7d1d01a89730d4aa4bba19cf8e
 charts:
 - id: prompt-reading
   kind: bars
   unit: tokens/s
   decimals: 0
-  caption: "Prompt reading, tokens/s, by micro-batch. The 35B model on the RTX\_2080\_8\_GB."
+  caption: "Prompt reading, tokens/s, by micro-batch. The\_35B model on the RTX\_2080\_8\_GB."
   data: data/hydra-ledger.jsonl
   rows:
   - label: -ub 512
@@ -32,36 +32,6 @@ charts:
   - {say: "RTX\_2080\_8\_GB", path: README.md, line: 5}
   - {say: '512', path: README.md, line: 27}
   - {say: -ub 2048, path: README.md, line: 27}
-- id: write-speed-by-quant
-  kind: bars
-  unit: tokens/s
-  decimals: 1
-  caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s from an empty context for the 35B model on the 8\_GB card."
-  data: data/hydra-ledger.jsonl
-  rows:
-  - label: Q4_K_M
-    value: 48.16
-    source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.tg128[0]'}
-  - label: Q5_K_XL
-    value: 42.13
-    source: {path: data/hydra-ledger.jsonl, line: 33, run: C64-Q5XL-n37, key: 'result.tg128[0]'}
-  - label: Q6_K
-    value: 39.51
-    source: {path: data/hydra-ledger.jsonl, line: 35, run: C64-Q6K-n37, key: 'result.tg128[0]'}
-  - label: Q8_0
-    value: 33.79
-    source: {path: data/hydra-ledger.jsonl, line: 37, run: C64-Q80-n38, key: 'result.tg128[0]'}
-  printed: {path: results/hydra-rtx2080-35b-a3b.md, line: 129}
-  words:
-  - {say: Each step up in quant costs 6 to 14% of write speed, path: README.md, line: 30}
-  - {say: Tokens/s, path: README.md, line: 27}
-  - {say: the 35B model, path: README.md, line: 27}
-  - {say: from an empty context, path: methodology.md, line: 10}
-  - {say: "8\_GB card", path: README.md, line: 31}
-  - {say: Q4_K_M, path: methodology.md, line: 36}
-  - {say: Q5_K_XL, path: methodology.md, line: 37}
-  - {say: Q6_K, path: methodology.md, line: 38}
-  - {say: Q8_0, path: methodology.md, line: 39}
 table:
 - {row: 35B model at 64K context, column: writes, value: 48.16, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.tg128[0]'}}
 - {row: 35B model at 64K context, column: reads, value: 1039.83, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.pp4096[0]'}}
