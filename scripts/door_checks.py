@@ -842,6 +842,104 @@ def pushed_and_not_live_is_said_as_that(make) -> None:
     same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
 
 
+class Stopped(BaseException):
+    """The publisher's process ending where it stands: a kill or a reboot, not an error it can catch."""
+
+
+def a_run_that_stops_after_the_push_still_announces(make) -> None:
+    """The door writes down what it is about to push before it pushes. A run that stops between the push
+    and the announcement is finished by the next run: it waits for the page and announces, once."""
+    def stop(url: str, needles: list[str]) -> bool:
+        raise Stopped()
+
+    def stopped_run(s) -> None:
+        s.settings.wait_live = stop
+        try:
+            s.run()
+        except Stopped:
+            s.settings.wait_live = s.live
+        else:
+            raise AssertionError("the run was not stopped; the check proves nothing")
+
+    s = make()
+    drop = s.drop("cut-short.md")
+    stopped_run(s)
+    commit = s.head()
+    same(s.last_commit()[1], ["content/posts/cut-short.md"], "it was pushed")
+    same((s.said, drop.is_file(), s.folders.published.exists()), ([], True, False), "nothing announced, nothing moved")
+    waiting = rel.read_state(s.settings.state_file)["pending"]["cut-short"]
+    same((waiting["word"], waiting["commit"], waiting["title"]), ("PUBLISHED", commit, "A New Essay"), "what was written down before the push")
+    same(s.run(), 0, "exit code of the next run")
+    same(s.said, ['[site-publisher] PUBLISHED "A New Essay" -> https://site.test/blog/cut-short (live). '
+                  "Source moved to output/publish/published/."], "the announcement")
+    same(s.log_has("PUBLISHED"), ["PUBLISHED cut-short.md -> https://site.test/blog/cut-short"], "the log line")
+    same((s.head(), s.inbox_files()), (commit, []), "master, and the inbox")
+    assert (s.folders.published / "cut-short.md").is_file(), "the source was not moved to published/"
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
+    # once: the same file again is an ordinary SKIP
+    s.drop("cut-short.md")
+    same(s.run(), 0, "exit code")
+    same((len(s.said), len(s.log_has("SKIP"))), (1, 1), "chat lines, SKIP lines")
+    # a revision cut short the same way is announced UPDATED, once
+    s.clock = CLOCK + dt.timedelta(hours=2)
+    s.drop("cut-short.md", "A corrected paragraph about checks.\n")
+    stopped_run(s)
+    same((len(s.said), rel.read_state(s.settings.state_file)["pending"]["cut-short"]["word"]), (1, "UPDATED"), "chat lines, and the word written down")
+    same(s.run(), 0, "exit code of the next run")
+    same([line.split('"')[0] for line in s.said], ["[site-publisher] PUBLISHED ", "[site-publisher] UPDATED "], "chat")
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
+    # an essay never announced stays PUBLISHED when its file is revised before the next run
+    s = make()
+    s.drop("cut-short.md")
+    stopped_run(s)
+    s.clock = CLOCK + dt.timedelta(hours=2)
+    s.drop("cut-short.md", "A corrected paragraph about checks.\n")
+    same(s.run(), 0, "exit code")
+    same([line.split('"')[0] for line in s.said], ["[site-publisher] PUBLISHED "], "chat")
+    # the same when the run stops inside the push, the moment the remote has taken it
+    s = make()
+    s.drop("cut-short.md")
+
+    def push_then_stop(site_dir: Path, branch: str) -> None:
+        rel.git_push(site_dir, branch)
+        raise Stopped()
+
+    s.settings.push = push_then_stop
+    try:
+        s.run()
+    except Stopped:
+        s.settings.push = s.push
+    else:
+        raise AssertionError("the run was not stopped; the check proves nothing")
+    same((s.commits(), s.said), (2, []), "pushed, and nothing announced")
+    same(s.run(), 0, "exit code of the next run")
+    same([line.split('"')[0] for line in s.said], ["[site-publisher] PUBLISHED "], "chat")
+    same(s.commits(), 2, "commits on master")
+
+
+def a_push_that_failed_is_not_waited_for(make) -> None:
+    """What was written down before a push counts only if that commit reached master. After a push that
+    failed, the unchanged essay dropped again is an ordinary SKIP: no wait for a page that will never come."""
+    s = make()
+    s.drop("a-new-essay.md")
+    same(s.run(), 0, "exit code")
+    s.pushes = False
+    s.clock = CLOCK + dt.timedelta(hours=2)
+    revision = s.drop("a-new-essay.md", "A corrected paragraph about checks.\n")
+    same(s.run(), 1, "exit code when the push fails")
+    assert "a-new-essay" in rel.read_state(s.settings.state_file)["pending"], "nothing was written down before the push; the check proves nothing"
+    revision.unlink()        # Bridge-2 takes the revision back and drops the essay as it was
+    s.pushes = True
+    waits: list[str] = []
+    s.settings.wait_live = lambda url, needles: (waits.append(url), False)[1]
+    s.drop("a-new-essay.md")
+    same(s.run(), 0, "exit code")
+    same(waits, [], "waits for a page")
+    same(len(s.log_has("SKIP")), 1, "SKIP lines")
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
+    same([line.split(" ")[1] for line in s.said], ["PUBLISHED", "PARKED"], "chat")
+
+
 def wait_until_live_reads_the_page(make) -> None:
     """Live means: the address answers 200 after redirects, with the title and this release's time in it."""
     seen: list[str] = []
@@ -908,6 +1006,7 @@ def a_failed_push_parks(make) -> None:
     s.pushes = True
     same(s.run(), 0, "exit code of the next run")
     assert s.said[-1].startswith("[site-publisher] PUBLISHED"), s.said
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
 
 
 def the_commit_holds_only_the_posts_files(make) -> None:
@@ -1170,6 +1269,8 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_title_or_a_file_name_cannot_forge_a_line,
     a_leftover_in_dist_cannot_ride,
     pushed_and_not_live_is_said_as_that,
+    a_run_that_stops_after_the_push_still_announces,
+    a_push_that_failed_is_not_waited_for,
     wait_until_live_reads_the_page,
     dry_run_leaves_no_trace,
     one_run_at_a_time,

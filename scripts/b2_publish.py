@@ -49,6 +49,7 @@ import fcntl
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -107,6 +108,15 @@ def ensure_site_checkout(settings: Settings) -> None:
         sh(["git", "clean", "-qfd"], cwd=site)
     except Exception as e:
         raise Parked("git", f"cannot bring the publisher's checkout to origin/{branch}: {e}") from None
+
+
+def reached_master(waiting: dict, site: Path) -> bool:
+    """Whether the commit that was written down before a push is in the history the checkout
+    stands on. It is written before the push, so by itself it does not say the push arrived."""
+    commit = str(waiting.get("commit") or "")
+    if not re.fullmatch(r"[0-9a-f]{7,64}", commit):
+        return False
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=site, capture_output=True).returncode == 0
 
 
 def label(md: Path) -> str:
@@ -201,13 +211,19 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
     pending = state.setdefault("pending", {})
     note = lambda outcome: f" (mapped: {', '.join(outcome.mapped)})" if outcome.mapped else ""
 
+    def remember(outcome: Outcome) -> None:
+        """Called with the commit made and nothing pushed. From the push on, this run can stop at
+        any moment (a kill, a reboot, the wait running out). What is written here is how the next
+        run knows the essay is on master and not yet announced; without it, it would be a SKIP."""
+        earlier = pending.get(outcome.slug)
+        never_announced = bool(earlier) and earlier.get("word") == "PUBLISHED" and reached_master(earlier, settings.site_dir)
+        pending[outcome.slug] = {"word": "PUBLISHED" if outcome.new or never_announced else "UPDATED", "commit": outcome.commit,
+                                 "url": outcome.url, "needles": outcome.needles, "title": outcome.title}
+        rel.write_state(settings.state_file, state)
+
     def announce(outcome: Outcome) -> None:
-        waiting = pending.get(outcome.slug, {})
-        word = "PUBLISHED" if outcome.new or waiting.get("word") == "PUBLISHED" else "UPDATED"
+        word = pending.get(outcome.slug, {}).get("word") or ("PUBLISHED" if outcome.new else "UPDATED")
         if outcome.kind == "not-live":
-            pending[outcome.slug] = {"word": word, "commit": outcome.commit, "url": outcome.url,
-                                     "needles": outcome.needles, "title": outcome.title}
-            rel.write_state(settings.state_file, state)
             say(f"PUSHED {name}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
             settings.chat(f"[site-publisher] PUSHED \"{outcome.title}\": pushed, not live yet. Commit {outcome.commit[:7]}. "
                           f"{outcome.url} did not show it within {rel.LIVE_WAIT // 60} minutes, so it is not announced as {word}. "
@@ -226,7 +242,7 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
             source = read_drop(md, folders, settings, deny_terms, Path(hold))
             slug = source.slug
             ensure_site_checkout(settings)
-            outcome = rel.release(source, DOOR, settings, dry_run=dry_run, announce=announce)
+            outcome = rel.release(source, DOOR, settings, dry_run=dry_run, pushing=remember, announce=announce)
         except Refused as refused:
             reject(md, slug, refused.reasons, folders, settings, dry_run)
             return False
@@ -237,8 +253,13 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
         return True
     if outcome.kind == "skip":
         waiting = pending.get(slug)
+        if waiting and not dry_run and not reached_master(waiting, settings.site_dir):
+            # written down before a push that never arrived: there is no page to wait for
+            del pending[slug]
+            rel.write_state(settings.state_file, state)
+            waiting = None
         if waiting and not dry_run:
-            # pushed on an earlier run and not seen live then; master already holds it
+            # pushed on an earlier run and not announced then; master already holds it
             outcome.kind = "live" if settings.wait_live(waiting["url"], waiting["needles"]) else "still-waiting"
             if outcome.kind == "live":
                 outcome.new = waiting["word"] == "PUBLISHED"

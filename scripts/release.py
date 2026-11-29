@@ -257,8 +257,15 @@ def read_state(path: Path) -> dict:
 
 
 def write_state(path: Path, state: dict) -> None:
+    """Whole or not at all: a run that stops while writing leaves the file as it was."""
+    text = json.dumps(state, indent=1, sort_keys=True) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+    fresh = path.with_name(path.name + ".new")
+    with fresh.open("w", encoding="utf-8") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(fresh, path)
 
 
 # ---------------------------------------------------------------- settings
@@ -707,10 +714,15 @@ def write_record(tree: Path, existing: Path | None, slug: str, front: dict, body
 
 def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = False, preview: bool = False,
             show: Callable[[Outcome], None] | None = None,
+            pushing: Callable[[Outcome], None] | None = None,
             announce: Callable[[Outcome], None] | None = None) -> Outcome:
     """Take one post from a door to the live site. Returns what happened; raises Refused when
     the post is at fault and Parked when something else is. The checkout in settings.site_dir
-    must already stand on the commit to release on top of, with nothing uncommitted in it."""
+    must already stand on the commit to release on top of, with nothing uncommitted in it.
+
+    `pushing` is called with the commit made and nothing pushed yet. A door that announces
+    writes down there what it will announce: a run can stop at any moment after the push, and
+    what was written before it is all the next run has. If `pushing` fails, nothing is pushed."""
     say = settings.log
     slug, site = source.slug, settings.site_dir
     if not build.SLUG.fullmatch(slug):
@@ -876,6 +888,8 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
             author = ["--author", f"{door.committer[0]} <{door.committer[1]}>"] if door.committer else []
             sh(["git", *identity, "commit", "-q", *author, "-m", door.message(source, new)], cwd=site)
             outcome.commit = sh(["git", "rev-parse", "HEAD"], cwd=site).strip()
+            if pushing is not None:
+                pushing(outcome)
             settings.push(site, settings.branch)
         except Exception as e:
             try:
