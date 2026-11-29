@@ -86,13 +86,15 @@ Cloudflare serves `dist/x.html` at `/x` and redirects `/x.html` to it. So a page
 
 ## Migration
 
-`tools/migrate.py` made the records from the pages at the `last-github-pages` tag. `tools/migration-report.md` lists every change it made. The proof that the records equal the tag is separate from the gate:
+`tools/migrate.py` made the records from the pages at the last commit GitHub Pages served. `tools/migration-report.md` lists every change it made. The proof that the records equal that commit is separate from the gate:
 
 ```bash
 uv run pytest -m migration
 ```
 
-Until the cutover the records are that script's output. Run it again to pick up essays published since, and change a rule in the script instead of editing a record by hand.
+The proof names the commit itself (`REF` in `tests/test_migration.py`) and needs no tag. The two tools read from a local tag, `last-github-pages`, which is never pushed. In a fresh clone make it first, or pass `--ref`; either tool prints the command when the tag is missing.
+
+Until the cutover the records are that script's output. Run it again to pick up essays published since, and change a rule in the script instead of editing a record by hand. A run from a newer commit also needs `REF` in the proof changed by hand.
 
 ## Not done yet
 

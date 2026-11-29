@@ -2,13 +2,15 @@
 
     uv run pytest -m migration
 
-It reads the commit that tools/migration-report.md names (the last-github-pages
-tag) and proves that the records in content/ are the pages served at that
-commit: same article HTML after only the listed exceptions, same words, and
-front matter that matches the index cards and the git history.
+It reads the last commit GitHub Pages served and proves that the records in
+content/ are the pages served at that commit: same article HTML after only the
+listed exceptions, same words, and front matter that matches the index cards
+and the git history.
 
-Nothing here imports tools/migrate.py. The exceptions are written out below as
-literal text, so a record that differs from the tag in any other way fails.
+Nothing here imports tools/migrate.py or takes anything from what it writes.
+The commit and the exceptions are written out below as literal text, so a
+record that differs from that commit in any other way fails. The commit is an
+ancestor of this branch, so the proof needs no tag.
 Delete this file together with tools/migrate.py once the cutover is done.
 """
 
@@ -28,7 +30,9 @@ pytestmark = pytest.mark.migration
 
 ROOT = Path(__file__).resolve().parent.parent
 POSTS = ROOT / "content" / "posts"
-REF = re.search(r"from commit `([0-9a-f]{40})`", (ROOT / "tools" / "migration-report.md").read_text()).group(1)
+# The commit the records were made from: the one the local tag last-github-pages names. When
+# tools/migrate.py is run again at the cutover with a newer --ref, change this line by hand.
+REF = "1cc2dc40fb87e22b42d217d7d12391758d26991b"
 
 # Every difference allowed between an article at the tag and its record, as literal text.
 # (rule, text at the tag, text in the record). An empty third value means the text is gone.
@@ -174,6 +178,12 @@ def last_body_change(slug: str) -> tuple[dt.datetime, str, bool]:
             _, when, who = line.split("|")
             return dt.datetime.fromisoformat(when), who, is_first
     raise AssertionError(slug)
+
+
+def test_the_tools_read_the_same_commit_as_this_proof():
+    """The report and the address list each name the commit they were made from."""
+    assert f"from commit `{REF}`" in (ROOT / "tools" / "migration-report.md").read_text()
+    assert f"\n# commit {REF}\n" in (ROOT / "tests" / "addresses.txt").read_text()
 
 
 def test_one_record_for_each_post_at_the_tag():

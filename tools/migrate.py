@@ -81,6 +81,25 @@ def show(ref: str, path: str) -> str:
     return git("show", f"{ref}:{path}")
 
 
+def commit_of(ref: str) -> str:
+    """The commit a ref names. Stops with a message when this clone has no such ref."""
+    found = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True, text=True,
+    )
+    if found.returncode == 0:
+        return found.stdout.strip()
+    lines = [f"no commit named {ref!r} in this clone."]
+    if ref == DEFAULT_REF:
+        lines.append(f"`{DEFAULT_REF}` is a local tag on the last commit GitHub Pages served. It is never pushed.")
+        made_from = re.search(r"from commit `([0-9a-f]{40})`", REPORT.read_text()) if REPORT.exists() else None
+        if made_from:
+            lines.append(f"{REPORT.relative_to(ROOT)} was made from {made_from.group(1)}. To tag that commit:")
+            lines.append(f"    git tag {DEFAULT_REF} {made_from.group(1)}")
+        lines.append("Or pass --ref <commit>.")
+    raise MigrationError("\n".join(lines))
+
+
 def one(pattern: str, text: str, what: str, flags: int = re.S) -> re.Match:
     found = list(re.finditer(pattern, text, flags))
     if len(found) != 1:
@@ -401,7 +420,7 @@ def migrate_explainer(ref: str) -> tuple[str, list[str]]:
 # ---------------------------------------------------------------- the report
 
 def write_report(ref: str, records: list[Record], explainer_notes: list[str]) -> str:
-    commit = git("rev-parse", ref).strip()
+    commit = commit_of(ref)
     by = lambda author: [r for r in records if r.front["author"] == author]
     out = [
         "# Migration report",
@@ -520,6 +539,7 @@ def main() -> None:
     parser.add_argument("--ref", default=DEFAULT_REF)
     args = parser.parse_args()
     try:
+        commit_of(args.ref)
         records = migrate_posts(args.ref)
         explainer, notes = migrate_explainer(args.ref)
     except MigrationError as error:

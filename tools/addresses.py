@@ -49,6 +49,25 @@ def git(*args: str) -> str:
     ).stdout
 
 
+def commit_of(ref: str) -> str:
+    """The commit a ref names. Stops with a message when this clone has no such ref."""
+    found = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True, text=True,
+    )
+    if found.returncode == 0:
+        return found.stdout.strip()
+    lines = [f"no commit named {ref!r} in this clone."]
+    if ref == DEFAULT_REF:
+        lines.append(f"`{DEFAULT_REF}` is a local tag on the last commit GitHub Pages served. It is never pushed.")
+        made_from = re.search(r"^# commit ([0-9a-f]{40})$", OUT.read_text(), re.M) if OUT.exists() else None
+        if made_from:
+            lines.append(f"{OUT.relative_to(ROOT)} was made from {made_from.group(1)}. To tag that commit:")
+            lines.append(f"    git tag {DEFAULT_REF} {made_from.group(1)}")
+        lines.append("Or pass --ref <commit>.")
+    sys.exit("\n".join(lines))
+
+
 def tracked(ref: str) -> list[str]:
     return [p for p in git("ls-tree", "-r", "--name-only", ref).splitlines() if p]
 
@@ -120,6 +139,7 @@ def fate(address: str, files: set[str], used_assets: set[str]) -> tuple[str, str
 
 
 def render(ref: str) -> str:
+    commit = commit_of(ref)
     files = served_files(ref)
     used = referenced_assets(ref, files)
     rows, unmarked = [], []
@@ -132,7 +152,6 @@ def render(ref: str) -> str:
         rows.append("\t".join(part for part in (address, kind, detail) if part))
     if unmarked:
         sys.exit("no fate for: " + ", ".join(unmarked) + "\nadd a rule to fate() in tools/addresses.py")
-    commit = git("rev-parse", ref).strip()
     counts = {k: sum(1 for r in rows if r.split("\t")[1] == k) for k in ("keep", "redirect", "gone")}
     header = [
         "# Every address GitHub Pages serves at the commit below, and what the new site does with it.",
