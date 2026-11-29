@@ -235,6 +235,7 @@ def test_no_inline_style_or_script_in_a_chart_and_no_colour_of_its_own(site):
     block = re.sub(r"/\*.*?\*/", "", css[css.index("/* Charts under a Work entry"):], flags=re.S)
     assert re.findall(r"#[0-9a-fA-F]{3,8}\b", block) == []
     assert ".chart rect{fill:var(--soft)}" in block and "fill:currentColor" in block
+    assert f"max-width:{charts.WIDE:g}em" in block, "charts.py and site.css disagree on how wide a drawing may grow"
     # the chart styles are one block at the end of the stylesheet, and every rule in it is a chart's
     selectors = [s.strip() for s in re.findall(r"([^{}]+)\{", block) if not s.strip().startswith("@")]
     assert selectors and all(s.startswith(".chart") for s in selectors), selectors
