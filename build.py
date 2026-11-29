@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import io
 import json
 import re
 import shutil
@@ -432,6 +433,12 @@ def share_image(post: Post, home: dict, pen: Pen, colour: dict[str, str]) -> Ima
     return image
 
 
+def png(image: Image.Image) -> bytes:
+    data = io.BytesIO()
+    image.save(data, format="PNG", optimize=False, compress_level=9)
+    return data.getvalue()
+
+
 def environment(templates: Path) -> Environment:
     env = Environment(
         loader=FileSystemLoader(templates),
@@ -460,9 +467,11 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
 
     env = environment(templates)
     shared = {"site_url": SITE_URL, "home": home, "b2_count": len(bridge), "share_size": SHARE_SIZE}
-    rendered: dict[str, str] = {}   # file -> text; nothing touches dist/ until every page has passed
+    # Everything is made in memory first. Nothing touches dist/ until every page has passed,
+    # and then the writes take a few milliseconds.
+    rendered: dict[str, str] = {}
     pen, colour = Pen(static), light_tokens(static)
-    pictures = {post.share_url[1:]: share_image(post, home, pen, colour) for post in posts}
+    pictures = {post.share_url[1:]: png(share_image(post, home, pen, colour)) for post in posts}
     for file in pictures:
         if (static / file).exists():
             raise BuildError(f"{file}: a share image and a file in static/ have the same address")
@@ -519,15 +528,17 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
     entries += [{"path": p.url, "lastmod": p.updated or p.published} for p in posts]
     write("sitemap.xml", "sitemap.xml", entries=entries)
 
-    if out.exists():
-        shutil.rmtree(out)
-    shutil.copytree(static, out)
+    # Empty the folder but keep the folder itself, so a running `wrangler dev` keeps watching it.
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.iterdir():
+        shutil.rmtree(old) if old.is_dir() and not old.is_symlink() else old.unlink()
+    shutil.copytree(static, out, dirs_exist_ok=True)
     for file, text in rendered.items():
         (out / file).parent.mkdir(parents=True, exist_ok=True)
         (out / file).write_text(text, encoding="utf-8")
     for file, picture in pictures.items():
         (out / file).parent.mkdir(parents=True, exist_ok=True)
-        picture.save(out / file, format="PNG", optimize=False, compress_level=9)
+        (out / file).write_bytes(picture)
         written["/" + file] = out / file
     return written
 

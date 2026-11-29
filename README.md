@@ -13,6 +13,7 @@ npx wrangler dev    # serves dist/ at http://localhost:8787 the way Cloudflare w
 ```
 
 Python runs through [uv](https://docs.astral.sh/uv/). `uv.lock` pins every dependency. `dist/` is not in git; build it before you preview.
+You can rebuild while the preview runs. If a page then answers 404, restart `wrangler dev`: it read `dist/` in the middle of a build.
 
 A failed test means the tree must not be released.
 
