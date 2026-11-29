@@ -397,6 +397,21 @@ def missing_keys_and_bad_slugs_are_rejected(make) -> None:
     assert all("\n" not in line for line in s.logged + s.said), [line for line in s.logged + s.said if "\n" in line]
 
 
+def windows_line_ends_are_read_as_before(make) -> None:
+    """A drop saved with Windows line ends is the same essay as the file with plain ones, as it was for
+    the old publisher: it is published, and the record holds plain line ends."""
+    s = make()
+    text = '---\ntitle: "A New Essay"\ndate: 2026-11-29\ntags: [One, Two]\nexcerpt: "What the essay is about."\n---\n\nFirst line.\nSecond line.\n'
+    (s.inbox / "from-windows.md").write_bytes(text.replace("\n", "\r\n").encode())
+    same(s.run(), 0, f"exit code ({s.reasons('from-windows.md')!r})")
+    record = subprocess.run(["git", "-C", str(s.origin), "show", "master:content/posts/from-windows.md"], capture_output=True).stdout
+    assert record.endswith(b"---\nFirst line.\nSecond line.\n") and b"\r" not in record, repr(record)
+    # the same file with plain line ends is the same essay: nothing to do
+    (s.inbox / "from-windows.md").write_text(text)
+    same(s.run(), 0, "exit code")
+    same((s.commits(), len(s.log_has("SKIP"))), (2, 1), "commits on master, SKIP lines")
+
+
 def wiki_link_is_rejected(make) -> None:
     """An Obsidian wiki-link never goes public."""
     s = make()
@@ -1253,6 +1268,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     published_is_stamped_by_the_door,
     future_date_is_rejected,
     missing_keys_and_bad_slugs_are_rejected,
+    windows_line_ends_are_read_as_before,
     wiki_link_is_rejected,
     source_scan_catches_what_it_caught_before,
     deny_term_across_a_line_break_is_caught,

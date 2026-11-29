@@ -170,7 +170,8 @@ def read_drop(md: Path, folders: Folders, settings: Settings, deny_terms: list[s
     is an empty folder of the publisher's own: the image folder is copied there once, and that
     copy is what is scanned and what is published."""
     try:
-        text = rel.read_regular(md).decode("utf-8")
+        # Windows line ends become plain ones, as they did when the old publisher read the file as text
+        text = rel.read_regular(md).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         raise Refused(["the drop is not UTF-8 text"]) from None
     except OSError:
