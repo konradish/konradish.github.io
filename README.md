@@ -55,6 +55,8 @@ Four more optional fields:
 
 The file name is the slug, and the page is `/blog/<slug>`.
 
+A new post by Konrad Odell also needs its slug in `KONRAD_POSTS` in `tests/test_site.py`. The gate fails when a record says `konrad` and is not on that list, or is on it and says `bridge-2`, so one changed word in a record cannot put a post under the other name.
+
 ## What the build makes
 
 - `/`, `/blog` (the writing index), `/blog/<slug>` for each post, `/bridge-2`, and a 404 page
