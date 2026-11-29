@@ -1,0 +1,146 @@
+"""The rules of the two publishing doors, as part of the standing gate.
+
+The doors are scripts/b2_publish.py (Bridge-2's essays, unattended) and scripts/publish_post.py
+(Konrad Odell's posts). Each rule has one check in scripts/door_checks.py, which runs a made-up
+post through the real door on a scratch copy of the site: its own remote, inbox, deny list and
+clock, and a recorder where the chat would be. `uv run scripts/b2_publish.py --selftest` runs the
+same checks on the publisher's host.
+
+Nothing here needs the network, the gitleaks binary, the real deny list or Bridge-2's folders.
+A stand-in takes the place of gitleaks; one test runs the real binary and is skipped where it
+is not installed.
+
+These tests are marked `doors`. When a door runs the gate on a tree it leaves them out, because
+they would start the doors again; the gate a person or the host's build runs includes them.
+`uv run pytest -m "not doors"` is the quick gate for work that does not touch publishing.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import b2_publish  # noqa: E402
+import door_checks  # noqa: E402
+import release as rel  # noqa: E402
+
+pytestmark = pytest.mark.doors
+
+
+def make(**how) -> door_checks.Scratch:
+    return door_checks.Scratch(**how)
+
+
+@pytest.mark.parametrize("check", door_checks.CHECKS, ids=lambda check: check.__name__)
+def test_door_rule(check):
+    check(make)
+
+
+def test_the_checks_cover_both_doors():
+    names = {check.__name__ for check in door_checks.CHECKS}
+    assert len(names) == len(door_checks.CHECKS) == len(door_checks.BRIDGE_2_CHECKS) + len(door_checks.HIS_CHECKS)
+    assert door_checks.BRIDGE_2_CHECKS and door_checks.HIS_CHECKS
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed here")
+def test_the_real_gitleaks_catches_a_token_in_the_source_and_in_what_the_build_adds():
+    def real(**how) -> door_checks.Scratch:
+        return door_checks.Scratch(gitleaks=rel.gitleaks_scan, **how)
+
+    door_checks.source_scan_catches_what_it_caught_before(real)
+    door_checks.gitleaks_reads_what_the_build_adds(real)
+
+
+def test_a_gitleaks_that_cannot_run_is_a_reason_not_a_pass(tmp_path, monkeypatch):
+    """Fail closed: where the binary is missing, the scan reports a problem and the drop is rejected."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))   # git, and no gitleaks
+    (tmp_path / "x.md").write_text("words\n")
+    reasons = rel.gitleaks_scan(tmp_path, "source")
+    assert len(reasons) == 1 and reasons[0].startswith("source: gitleaks failed to run"), reasons
+    scratch = make(gitleaks=rel.gitleaks_scan)
+    scratch.drop("a-new-essay.md")
+    assert scratch.run() == 1
+    assert "source: gitleaks failed to run" in scratch.reasons("a-new-essay.md")
+    assert scratch.commits() == 1
+
+
+def test_no_setting_has_a_default():
+    """A test, a dry run or a proof has to name every folder, the remote, the chat hook and the deny
+    list itself. Leaving one out is an error, never a quiet use of the real one."""
+    for kind in (rel.Settings, b2_publish.Folders):
+        for item in dataclasses.fields(kind):
+            assert item.default is dataclasses.MISSING and item.default_factory is dataclasses.MISSING, f"{kind.__name__}.{item.name}"
+    with pytest.raises(TypeError):
+        rel.Settings(site_dir=Path("x"))
+
+
+def test_a_scratch_set_up_points_nowhere_real():
+    scratch = make()
+    room = door_checks.room()
+    paths = [scratch.settings.site_dir, scratch.settings.deny_file, scratch.settings.state_file, Path(scratch.settings.remote),
+             scratch.folders.inbox, scratch.folders.published, scratch.folders.rejected, scratch.folders.lock]
+    assert all(room in path.parents for path in paths), paths
+    assert scratch.settings.site_url == "https://site.test"
+    scratch.settings.chat("to the recorder")
+    assert scratch.said == ["to the recorder"]
+    assert scratch.settings.push.__self__ is scratch and scratch.settings.wait_live.__self__ is scratch
+
+
+def test_the_real_settings_come_from_the_environment(tmp_path):
+    """Every path, the remote, the site address and the chat hook can be pointed elsewhere without
+    changing the code. Nothing is opened or created by reading them."""
+    env = {
+        "SITE_PUBLISH_SITE_DIR": str(tmp_path / "clone"), "SITE_PUBLISH_REMOTE": str(tmp_path / "remote.git"),
+        "SITE_PUBLISH_BRANCH": "trial", "SITE_PUBLISH_SITE_URL": "https://site.test",
+        "SITE_PUBLISH_DENY_FILE": str(tmp_path / "deny.txt"), "SITE_PUBLISH_STATE_FILE": str(tmp_path / "state.json"),
+        "SITE_PUBLISH_CHAT_URL": f"file:{tmp_path / 'chat.txt'}", "SITE_PUBLISH_INBOX": str(tmp_path / "inbox"),
+        "SITE_PUBLISH_LOCK": str(tmp_path / "lock"),
+    }
+    settings, folders = rel.Settings.real(env), b2_publish.Folders.real(env)
+    assert (settings.site_dir, settings.remote, settings.branch, settings.site_url, settings.deny_file, settings.state_file) == (
+        tmp_path / "clone", str(tmp_path / "remote.git"), "trial", "https://site.test", tmp_path / "deny.txt", tmp_path / "state.json")
+    assert (folders.inbox, folders.published, folders.rejected, folders.lock) == (
+        tmp_path / "inbox", tmp_path / "inbox" / "published", tmp_path / "inbox" / "rejected", tmp_path / "lock")
+    assert list(tmp_path.iterdir()) == []
+    settings.chat("one line")
+    assert (tmp_path / "chat.txt").read_text() == "one line\n"
+    # with nothing set, the values are the ones the publisher has always used
+    real, real_folders = rel.Settings.real({}), b2_publish.Folders.real({})
+    home = Path.home()
+    assert real.site_dir == home / "src/konradish.github.io-publish"
+    assert real.remote == "https://github.com/konradish/konradish.github.io.git" and real.branch == "master"
+    assert real.site_url == "https://konradodell.com"
+    assert real.deny_file == home / ".config/site-publish/deny-terms.txt"
+    assert real_folders.inbox == home / "bridge-container/home/output/publish"
+    assert real_folders.lock == home / ".config/site-publish/.lock"
+    assert (real.push, real.wait_live, real.gate, real.gitleaks) == (rel.git_push, rel.wait_until_live, rel.run_gate, rel.gitleaks_scan)
+
+
+def test_the_gate_a_door_runs_leaves_out_the_door_tests_and_the_migration_proof():
+    assert rel.GATE[:2] == ["-m", "pytest"]
+    assert rel.GATE[rel.GATE.index("-m", 2) + 1] == "not migration and not doors"
+    assert "--ignore=tests/test_migration.py" in rel.GATE
+
+
+def test_every_post_page_has_one_list_of_other_posts(site):
+    """A post may change another post's page only inside this block (release.OTHER_POSTS). If the
+    template stops writing it, every new essay would be refused; this test says so first."""
+    posts = [address for address in site.files if address.startswith("/blog/")]
+    assert len(posts) == len(site.records)
+    for address in posts:
+        assert len(rel.OTHER_POSTS.findall(site.files[address].read_text())) == 1, address
+
+
+def test_the_lists_a_post_may_change_are_built_pages(site):
+    assert all((site.dist / name).is_file() for name in rel.LISTS)
+    assert {"index", "blog", "bridge-2", "404", "feed", "sitemap", "og", "site", "resume"} <= rel.reserved_names(site.dist)

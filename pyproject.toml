@@ -24,4 +24,5 @@ testpaths = ["tests"]
 addopts = "-m 'not migration'"
 markers = [
     "migration: one-time proof that the records equal the last GitHub Pages commit; run with -m migration",
+    "doors: the rules of the two publishing doors; part of the gate, left out when a door runs the gate on a tree",
 ]
