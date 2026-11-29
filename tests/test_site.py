@@ -104,6 +104,19 @@ def test_no_inline_style_and_no_inline_script(site):
                 assert not str(tag.get(name, "")).strip().lower().startswith("javascript:"), address
 
 
+def test_pages_fetch_nothing_from_another_site(site):
+    """Every picture, script, stylesheet, icon and frame comes from this site, as the policy requires."""
+    for address, page in site.pages.items():
+        for tag in page.find_all(["img", "script", "source", "iframe", "video", "audio", "track", "embed", "object", "link"]):
+            if tag.name == "link" and not {"stylesheet", "icon"} & set(tag.get("rel", [])):
+                continue
+            targets = [tag.get(name) for name in ("src", "href", "data", "poster")]
+            targets += [part.split()[0] for part in tag.get("srcset", "").split(",") if part.strip()]
+            for target in filter(None, targets):
+                assert target.startswith("data:") or internal(address if address != "/404" else "/", target), \
+                    f"{address}: <{tag.name}> loads {target}"
+
+
 def test_one_stylesheet_and_no_font_preloads(site):
     for address, page in site.pages.items():
         sheets = [link["href"] for link in page.find_all("link", rel="stylesheet")]

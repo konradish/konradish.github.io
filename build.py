@@ -6,8 +6,9 @@ Every page is rendered and checked first. Then dist/ is emptied, static/ is
 copied in whole and the pages are written, so a build that stops leaves dist/
 as it was. The build stops, naming the file, when a record is wrong (a missing
 or unknown field, an author other than konrad or bridge-2, two posts with one
-slug) or when a built page carries an inline style or an inline script, which
-the Content-Security-Policy in static/_headers would block.
+slug) or when a built page carries something the Content-Security-Policy in
+static/_headers would block: an inline style, an inline script, or a picture,
+script, stylesheet or frame from a host the policy does not name.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import sys
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import markdown
 import yaml
@@ -245,13 +247,66 @@ def load_page(path: Path) -> dict:
 
 # ---------------------------------------------------------------- what a page may not contain
 
+def content_policy(static: Path) -> dict[str, list[str]]:
+    """The Content-Security-Policy in static/_headers: each directive and the sources it allows."""
+    path = static / "_headers"
+    found = re.findall(r"^\s*Content-Security-Policy:\s*(.+)$", path.read_text(encoding="utf-8"), re.M)
+    if len(found) != 1:
+        raise BuildError(f"{path}: expected one Content-Security-Policy line, found {len(found)}")
+    policy = {}
+    for part in filter(str.strip, found[0].split(";")):
+        name, *sources = part.split()
+        policy[name] = sources
+    return policy
+
+
+# What a tag makes the browser fetch, and the directive that decides whether it may.
+# A directive the policy leaves out falls back to default-src.
+FETCHES = {
+    ("img", "src"): "img-src", ("img", "srcset"): "img-src", ("source", "srcset"): "img-src",
+    ("video", "poster"): "img-src", ("script", "src"): "script-src",
+    ("source", "src"): "media-src", ("video", "src"): "media-src", ("audio", "src"): "media-src",
+    ("track", "src"): "media-src", ("iframe", "src"): "frame-src", ("frame", "src"): "frame-src",
+    ("embed", "src"): "object-src", ("object", "data"): "object-src",
+}
+LINK_FETCHES = {"stylesheet": "style-src", "icon": "img-src"}
+
+
+def allowed(address: str, sources: list[str]) -> bool:
+    """Would a policy directive with these sources let a page on this site fetch the address?"""
+    parts = urlsplit(address.strip())
+    scheme = parts.scheme.lower() or ("https" if parts.netloc else "")
+    if "*" in sources or (scheme and scheme + ":" in sources):
+        return True
+    if not scheme:
+        return "'self'" in sources  # a path on this site
+    origin = f"{scheme}://{parts.netloc.lower()}"
+    return (origin == SITE_URL and "'self'" in sources) or origin in sources
+
+
 class PageCheck(HTMLParser):
     """Finds what the Content-Security-Policy would block, and collects ids."""
 
-    def __init__(self) -> None:
+    def __init__(self, policy: dict[str, list[str]] | None = None) -> None:
         super().__init__(convert_charrefs=True)
+        self.policy = policy
         self.problems: list[str] = []
         self.ids: set[str] = set()
+
+    def fetched(self, tag: str, attrs: dict) -> list[tuple[str, str]]:
+        """(directive, address) for everything this tag makes the browser fetch."""
+        found = []
+        for (name, attr), directive in FETCHES.items():
+            if name == tag and attrs.get(attr):
+                values = [attrs[attr]]
+                if attr == "srcset":
+                    values = [part.split()[0] for part in attrs[attr].split(",") if part.strip()]
+                found += [(directive, value) for value in values]
+        if tag == "link" and attrs.get("href"):
+            for rel in (attrs.get("rel") or "").lower().split():
+                if rel in LINK_FETCHES:
+                    found.append((LINK_FETCHES[rel], attrs["href"]))
+        return found
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -269,12 +324,18 @@ class PageCheck(HTMLParser):
                 self.problems.append(f"inline event handler {name} on <{tag}> at {where}")
             if name in ("href", "src", "action") and (value or "").strip().lower().startswith("javascript:"):
                 self.problems.append(f"javascript: address on <{tag}> at {where}")
+        if self.policy is not None:
+            for directive, address in self.fetched(tag, a):
+                sources = self.policy.get(directive, self.policy.get("default-src", []))
+                if not allowed(address, sources):
+                    self.problems.append(
+                        f"<{tag}> at {where} loads {address}, and {directive} allows only {' '.join(sources) or 'nothing'}")
 
     handle_startendtag = handle_starttag
 
 
-def scan_page(html: str) -> PageCheck:
-    check = PageCheck()
+def scan_page(html: str, policy: dict[str, list[str]] | None = None) -> PageCheck:
+    check = PageCheck(policy)
     check.feed(html)
     check.close()
     return check
@@ -466,6 +527,7 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
         raise BuildError(f"{out}: refusing to empty this folder")
 
     env = environment(templates)
+    policy = content_policy(static)
     shared = {"site_url": SITE_URL, "home": home, "b2_count": len(bridge), "share_size": SHARE_SIZE}
     # Everything is made in memory first. Nothing touches dist/ until every page has passed,
     # and then the writes take a few milliseconds.
@@ -482,7 +544,7 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
             raise BuildError(f"{file}: a page and a file in static/ have the same address")
         text = env.get_template(template).render(**shared, **values)
         if file.endswith(".html"):
-            problems = scan_page(text).problems
+            problems = scan_page(text, policy).problems
             if problems:
                 source = values["post"].source if "post" in values else template
                 raise BuildError(f"{source}: {file} would be blocked by the content policy: {'; '.join(problems)}")

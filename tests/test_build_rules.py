@@ -125,6 +125,49 @@ def test_what_the_content_policy_would_block_stops_the_build(content, body, prob
     assert str(path) in message and problem in message
 
 
+@pytest.mark.parametrize("body,address,directive", [
+    ('<p><img src="https://example.com/x.png" alt=""></p>', "https://example.com/x.png", "img-src allows only 'self' data:"),
+    ('<p><img src="//example.com/x.png" alt=""></p>', "//example.com/x.png", "img-src"),
+    ('<p><img src="/x.png" srcset="/x.png 1x, https://example.com/x2.png 2x" alt=""></p>', "https://example.com/x2.png", "img-src"),
+    ('<p><img src="http://konradodell.com/x.png" alt=""></p>', "http://konradodell.com/x.png", "img-src"),
+    ('<script src="https://example.com/x.js"></script>\n\n<p>Words.</p>', "https://example.com/x.js", "script-src"),
+    ('<link rel="stylesheet" href="https://example.com/x.css">\n\n<p>Words.</p>', "https://example.com/x.css", "style-src allows only 'self'"),
+    ('<iframe src="https://example.com/" title="x"></iframe>', "https://example.com/", "frame-src allows only 'self'"),
+    ('<video src="https://example.com/x.mp4"></video>', "https://example.com/x.mp4", "media-src allows only 'self'"),
+])
+def test_a_file_from_a_host_the_policy_does_not_name_stops_the_build(content, body, address, directive):
+    """The browser would refuse to load it, so the page would be built with a hole in it."""
+    path = post(content, "a-post.md", GOOD, body)
+    message = stops(content)
+    assert str(path) in message and f"loads {address}, and {directive}" in message
+
+
+@pytest.mark.parametrize("body", [
+    '<p><img src="/favicon.svg" alt=""></p>',
+    '<p><img src="a-post/x.png" alt=""></p>',
+    '<p><img src="https://konradodell.com/favicon.svg" alt=""></p>',
+    '<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></p>',
+    '<script src="https://static.cloudflareinsights.com/beacon.min.js"></script>\n\n<p>Words.</p>',
+    '<p><a href="https://example.com/">A link to another site is not a fetch.</a></p>',
+])
+def test_what_the_policy_allows_builds(content, body):
+    post(content, "a-post.md", GOOD, body)
+    assert (run(content) / "blog" / "a-post.html").is_file()
+
+
+def test_the_build_reads_the_policy_from_the_headers_file(content, tmp_path):
+    """One place states the policy. Allow a picture host there and the build allows it too."""
+    static = tmp_path / "static"
+    shutil.copytree(ROOT / "static", static)
+    headers = (static / "_headers").read_text()
+    (static / "_headers").write_text(headers.replace("img-src 'self' data:", "img-src 'self' data: https://example.com"))
+    post(content, "a-post.md", GOOD, '<p><img src="https://example.com/x.png" alt=""></p>')
+    build.build(content=content, out=tmp_path / "out", static=static)
+    (static / "_headers").write_text("/*\n  X-Content-Type-Options: nosniff\n")
+    with pytest.raises(build.BuildError, match="expected one Content-Security-Policy line"):
+        build.build(content=content, out=tmp_path / "out", static=static)
+
+
 def test_a_script_from_a_file_and_the_json_ld_block_are_allowed(content):
     post(content, "a-post.md", GOOD, '<script src="/x.js"></script>\n\n<p>Words.</p>')
     scripts = page(run(content), "a-post").find_all("script")
