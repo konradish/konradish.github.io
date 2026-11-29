@@ -218,7 +218,7 @@ h2+.work,h2+.list{margin-top:.9rem}
    the bars. It grows no wider than the text column of a 390 px phone. */
 .chart{margin:.75rem 0 0;font-size:.889rem;line-height:1.5}
 .chart+.figs{margin-top:.75rem}
-.chart figcaption{color:var(--soft);text-wrap:pretty}
+.chart figcaption{color:var(--soft);text-wrap:pretty;max-width:22.375em}
 .chart a{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .6rem;margin-inline:-.6rem}
 .chart a:focus-visible{outline-offset:calc(-1px - .5rem)}  /* the padding is for a thumb; the ring stays round the word, clear of the caption and the first bar */
 .chart>svg{display:block;width:100%;max-width:22.375em;margin-top:.3rem;overflow:visible}

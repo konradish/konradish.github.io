@@ -174,9 +174,9 @@ Not everything here is an addition. The inset of two numbers that the approved d
 | | Before | After |
 |---|---|---|
 | Home page HTML | 8,241 bytes | 9,136 bytes |
-| Stylesheet | 12,448 bytes | 13,275 bytes |
+| Stylesheet | 12,448 bytes | 13,294 bytes |
 | Fonts the home page loads | 98,208 bytes | 98,208 bytes |
-| Total | 118,897 bytes | 120,619 bytes |
+| Total | 118,897 bytes | 120,638 bytes |
 | Page height at 390 px wide | 3,243 px | 3,303 px |
 | The entry at 390 px wide | 542 px | 602 px |
 | Where Writing starts at 390 px wide | 2,324 px | 2,384 px |
