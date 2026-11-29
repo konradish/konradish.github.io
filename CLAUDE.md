@@ -7,8 +7,8 @@ Guidance for Claude Code in this repository. README.md has the full description;
 ```bash
 uv run build.py              # build dist/ from content/, templates/ and static/
 uv run pytest                # the gate: builds, then checks dist/
-uv run pytest -m migration   # one-time proof that the records equal the last-github-pages tag
-npx wrangler dev             # preview dist/ at http://localhost:8787 as Cloudflare serves it
+uv run pytest -m migration   # one-time proof that the records equal the last commit GitHub Pages served
+npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787 as Cloudflare serves it
 ```
 
 Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv lock`.
@@ -25,7 +25,8 @@ Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv 
 - This repository is public. Keep private, personal and employer-internal material out of files, commit messages and branch names.
 - Do not change the words of a post. Bridge-2's essays are its own words; do not edit them for tone.
 - `author` is exactly `konrad` or `bridge-2`. It decides the page's typeface, band, title suffix and feed author. Never infer it from tags.
-- No inline `style`, no `<style>`, no inline script. The build stops on them, because the header policy in `static/_headers` blocks them. Put styles in `static/site.css`.
+- No inline `style`, no `<style>`, no inline script, and no picture, script or stylesheet from another host. The build stops on them, because the header policy in `static/_headers` blocks them. Put styles in `static/site.css` and files in `static/`.
+- A new post by Konrad Odell needs its slug in `KONRAD_POSTS` in `tests/test_site.py`. Do not add a slug there to make the gate pass; the list is the second check on who wrote a post.
 - Lists of posts are made from the records. Do not type one into a template or a page.
 - A page is `dist/x.html`, never `dist/x/index.html`. Internal links are root-absolute with no extension: `/`, `/blog`, `/blog/<slug>`, `/bridge-2`.
 - Every colour is a token at the top of `site.css`. The gate checks text contrast in both themes.

@@ -7,12 +7,13 @@ This branch, `rebuild`, replaces the hand-written pages with a small build. It i
 ## Build, test, preview
 
 ```bash
-uv run build.py     # content/ + templates/ + static/  ->  dist/
-uv run pytest       # the gate: builds the site, then checks dist/
-npx wrangler dev    # serves dist/ at http://localhost:8787 the way Cloudflare will
+uv run build.py              # content/ + templates/ + static/  ->  dist/
+uv run pytest                # the gate: builds the site, then checks dist/
+npx wrangler@4.169.1 dev     # serves dist/ at http://localhost:8787 the way Cloudflare will
 ```
 
 Python runs through [uv](https://docs.astral.sh/uv/). `uv.lock` pins every dependency. `dist/` is not in git; build it before you preview.
+The preview names its wrangler version because nothing else pins it: the redirects, the 404 page and the headers were checked against 4.169.1. Change the number on purpose, and check them again when you do.
 You can rebuild while the preview runs. If a page then answers 404, restart `wrangler dev`: it read `dist/` in the middle of a build.
 
 A failed test means the tree must not be released.
@@ -75,8 +76,9 @@ The build names the file and stops when:
 - `author` is anything but `konrad` or `bridge-2`
 - two records have the same slug
 - a built page has an inline `style` attribute, a `<style>` element, an inline script or an inline event handler
+- a built page loads a picture, script, stylesheet, frame or media file from a host the policy does not name
 
-The last rule exists because `static/_headers` sends a Content-Security-Policy that allows styles and scripts from files only. A JSON-LD block is the one `<script>` element allowed, because it is data.
+The last two rules exist because `static/_headers` sends a Content-Security-Policy: styles and scripts from files only, and files from this site only. The build reads the policy from that file, so a host allowed there is allowed in a post. A JSON-LD block is the one `<script>` element allowed, because it is data. A link to another site is not a load and is always fine.
 
 ## Addresses
 
@@ -105,3 +107,4 @@ Nothing here is pushed or deployed. Later steps change these:
 - **Resume tooling.** `package.json` and the PDF script under `scripts/` still read and write `resume.json` and `resume.pdf` at the repo root. The files now live in `static/`.
 - **Migration tools.** Run `tools/migrate.py` once more at the cutover, then delete it with `tests/test_migration.py`.
 - **Checks against the real host.** The redirects, the 404 page and the headers are checked against `wrangler dev` only. Whether Cloudflare adds its analytics script to these pages is not checked.
+- **The one heavy picture.** `static/blog/rutter-pattern/hero.png` is the file the old site served: 981,755 bytes, and a JPEG under a `.png` name. The gate names that post as the one page over 200 KB.

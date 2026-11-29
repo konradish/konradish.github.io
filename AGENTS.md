@@ -5,9 +5,9 @@ A static site built by one Python file. README.md describes it in full.
 ## Build, test, preview
 
 ```bash
-uv run build.py     # content/ + templates/ + static/  ->  dist/
-uv run pytest       # the gate; a failure means do not release
-npx wrangler dev    # preview dist/ at http://localhost:8787
+uv run build.py              # content/ + templates/ + static/  ->  dist/
+uv run pytest                # the gate; a failure means do not release
+npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787
 ```
 
 ## Where content lives
@@ -19,7 +19,7 @@ npx wrangler dev    # preview dist/ at http://localhost:8787
 - The repository is public. Keep private, personal and employer-internal material out of it.
 - Do not change the words of a post.
 - `author` is exactly `konrad` or `bridge-2`.
-- No inline styles or scripts. Styles go in `static/site.css`.
+- No inline styles or scripts, and nothing loaded from another host. Styles go in `static/site.css`.
 - Never type a list of posts by hand; the build makes every list from the records.
 - Commit messages are short, plain descriptions of the change.
 
