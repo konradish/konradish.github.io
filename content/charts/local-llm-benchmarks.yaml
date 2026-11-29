@@ -1,0 +1,67 @@
+# Written by tools/chart_data.py. Do not edit: change the recipe there and run it again.
+# Every value was read from the repository below at this commit. `source` is where:
+# the file, the line, the run's label, and the key or column on that line.
+# `printed` is the line of the write-up that prints the values rounded as the page prints them.
+# `words` are the phrases the captions and labels quote, each with the line it is on.
+# `table` is the run behind each cell of the numbers table in content/home.yaml.
+work: Local LLM benchmarks
+repo: https://github.com/konradish/local-llm-benchmarks
+commit: cc15dd6a04ea50d4d281d40948f6a3e56da4edbb
+charts:
+- id: prompt-reading
+  kind: bars
+  unit: tokens/s
+  decimals: 0
+  caption: "Prompt reading, tokens/s. The 35B model on the RTX\_2080 8\_GB."
+  data: data/hydra-ledger.jsonl
+  rows:
+  - label: -ub 512
+    value: 444.61
+    source: {path: data/hydra-ledger.jsonl, line: 7, run: N33-ub512, key: 'result.pp4096[0]'}
+  - label: -ub 2048
+    value: 1086.91
+    source: {path: data/hydra-ledger.jsonl, line: 9, run: U-n33-ub2048, key: 'result.pp4096[0]'}
+  printed: {path: results/hydra-rtx2080-35b-a3b.md, line: 35}
+  words:
+  - {say: Prompt reading, path: README.md, line: 27}
+  - {say: tokens/s, path: README.md, line: 27}
+  - {say: The 35B model, path: README.md, line: 27}
+  - {say: "RTX\_2080 8\_GB", path: README.md, line: 5}
+  - {say: '512', path: README.md, line: 27}
+  - {say: -ub 2048, path: README.md, line: 27}
+- id: write-speed-by-quant
+  kind: bars
+  unit: tokens/s
+  decimals: 1
+  caption: "Each step up in quant costs 6 to 14% of write speed. Tokens/s for the 35B model at 64K\_context on the 8\_GB card."
+  data: data/hydra-ledger.jsonl
+  rows:
+  - label: Q4_K_M
+    value: 48.16
+    source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.tg128[0]'}
+  - label: Q5_K_XL
+    value: 42.13
+    source: {path: data/hydra-ledger.jsonl, line: 33, run: C64-Q5XL-n37, key: 'result.tg128[0]'}
+  - label: Q6_K
+    value: 39.51
+    source: {path: data/hydra-ledger.jsonl, line: 35, run: C64-Q6K-n37, key: 'result.tg128[0]'}
+  - label: Q8_0
+    value: 33.79
+    source: {path: data/hydra-ledger.jsonl, line: 37, run: C64-Q80-n38, key: 'result.tg128[0]'}
+  printed: {path: results/hydra-rtx2080-35b-a3b.md, line: 129}
+  words:
+  - {say: Each step up in quant costs 6 to 14% of write speed, path: README.md, line: 30}
+  - {say: Tokens/s, path: README.md, line: 27}
+  - {say: the 35B model, path: README.md, line: 27}
+  - {say: "64K\_context", path: README.md, line: 16}
+  - {say: "8\_GB card", path: README.md, line: 31}
+  - {say: Q4_K_M, path: methodology.md, line: 36}
+  - {say: Q5_K_XL, path: methodology.md, line: 37}
+  - {say: Q6_K, path: methodology.md, line: 38}
+  - {say: Q8_0, path: methodology.md, line: 39}
+table:
+- {row: 35B model at 64K context, column: writes, value: 48.16, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.tg128[0]'}}
+- {row: 35B model at 64K context, column: reads, value: 1039.83, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.pp4096[0]'}}
+- {row: 125B model, column: writes, value: 39.2, source: {path: data/strata-scoreboard.csv, line: 26, run: E4-fb-mp08-pf02, key: decode_tok_s}}
+- {row: 125B model, column: reads, value: 459.9, source: {path: data/strata-scoreboard.csv, line: 26, run: E4-fb-mp08-pf02, key: read_tok_s}}
+- {row: highest quant that fits (Q8_0), column: writes, value: 33.79, source: {path: data/hydra-ledger.jsonl, line: 37, run: C64-Q80-n38, key: 'result.tg128[0]'}}

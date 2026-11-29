@@ -30,6 +30,8 @@ import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from PIL import Image, ImageDraw, ImageFont
 
+import charts
+
 ROOT = Path(__file__).resolve().parent
 SITE_URL = "https://konradodell.com"
 
@@ -525,6 +527,7 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
           templates: Path = ROOT / "templates", static: Path = ROOT / "static") -> dict[str, Path]:
     """Build the site. Returns {address: file written} for everything the build itself makes."""
     home = load_home(content)
+    charts.attach(home, content, static, BuildError)   # each Work entry gets its charts from content/charts/
     posts = load_posts(content, static)
     explainer = load_page(content / "bridge-2.md")
     konrad = [p for p in posts if p.author == "konrad"]

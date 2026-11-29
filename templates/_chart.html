@@ -1,0 +1,17 @@
+{#- One chart from content/charts/. charts.py checked the numbers and worked out where each mark
+    goes; this file is only the markup. The picture is one image to a screen reader: its title is
+    the caption and its description gives every label with its value. -#}
+{%- macro chart(c) -%}
+<figure class="chart">
+          <figcaption>{{ c.caption }} <a href="{{ c.data_url }}">Data</a></figcaption>
+          <svg viewBox="0 0 {{ c.width }} {{ c.height }}" width="{{ c.width }}" height="{{ c.height }}" role="img" aria-labelledby="{{ c.id }}-t {{ c.id }}-d">
+            <title id="{{ c.id }}-t">{{ c.caption }}</title>
+            <desc id="{{ c.id }}-d">{{ c.described }}</desc>
+{%- if c.kind == 'bars' %}
+{%- for mark in c.marks %}
+            <text y="{{ mark.baseline }}">{{ mark.label }}</text><path d="{{ mark.bar }}"/><text x="{{ mark.value_x }}" y="{{ mark.baseline }}">{{ mark.value }}</text>
+{%- endfor %}
+{%- endif %}
+          </svg>
+        </figure>
+{%- endmacro -%}
