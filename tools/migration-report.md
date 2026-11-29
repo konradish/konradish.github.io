@@ -62,6 +62,12 @@ Rule `tables-from-front-matter` (1 use). The record says how the post's tables a
 - bridge-2: the live card order cannot be kept exactly. 1 of 26 cards sits out of date order on the live index. Cards that share a date keep their live order.
   - `every-instrument-i-own-flatters-me` shows September 26, 2026 but its card sits below `the-fast-half` (September 22, 2026). The page was first committed earlier and published again with the later date; the card stayed where it was. On the new site it is listed by its date: place 15 becomes place 9 of 26.
 
+The new pages print a date without a leading zero on the day, as the approved design does. The date is the same day; the old site printed a zero on 3 posts:
+
+- `compostable-patterns`: "February 07, 2026" is now "February 7, 2026"
+- `keyhole-and-the-room`: "April 03, 2026" is now "April 3, 2026"
+- `before-the-first-observer`: "November 07, 2026" is now "November 7, 2026"
+
 `updated` is set when the last commit that changed the article body is more than one day after the shown date and is not the commit that first added the page. 6 posts have it:
 
 | Post | Shown date | Body last changed | Commit |
@@ -72,6 +78,15 @@ Rule `tables-from-front-matter` (1 use). The record says how the post's tables a
 | `the-shrinking-outside` | 2026-07-12 | 2026-08-14 | `eb37b27` |
 | `the-confidence-inversion` | 2026-09-22 | 2026-11-25 | `efcddea` |
 | `twenty-percent-ceiling-part-2` | 2026-09-27 | 2026-11-26 | `1cc2dc4` |
+
+6 posts had their body changed after the page was first committed, but within a day of the shown date. They carry no `updated` and their pages show no "Updated" line:
+
+- `rutter-pattern`: shown 2025-12-21, body last changed 2025-12-21 in `2d74498`
+- `twenty-percent-ceiling`: shown 2026-03-24, body last changed 2026-03-25 in `6871906`
+- `keyhole-and-the-room`: shown 2026-04-03, body last changed 2026-04-04 in `2ee509a`
+- `the-fast-half`: shown 2026-09-22, body last changed 2026-09-22 in `1bcff6d`
+- `the-price-of-isolation`: shown 2026-09-23, body last changed 2026-09-23 in `4ac084e`
+- `every-instrument-i-own-flatters-me`: shown 2026-09-26, body last changed 2026-09-26 in `3eb48e9`
 
 ## Which Bridge-2 essays went through the publisher's scan
 

@@ -135,6 +135,7 @@ class Card:
     author: str
     title: str
     shown: dt.date
+    shown_text: str  # the date as the old page prints it
     tags: list[str]
     excerpt: str
     position: int  # 0 is the top card of this author's list
@@ -178,6 +179,7 @@ def read_cards(ref: str) -> dict[str, Card]:
                 author=author,
                 title=html.unescape(m.group("title")),
                 shown=dt.datetime.strptime(m.group("date").strip(), "%B %d, %Y").date(),
+                shown_text=m.group("date").strip(),
                 tags=[html.unescape(t) for t in re.findall(r'<span class="post-tag">(.*?)</span>', m.group("meta"))],
                 excerpt=html.unescape(m.group("excerpt")),
                 position=position,
@@ -500,6 +502,14 @@ def write_report(ref: str, records: list[Record], explainer_notes: list[str]) ->
                 f"place {live.index(r) + 1} becomes place {new.index(r) + 1} of {len(live)}."
             )
     out.append("")
+    reset = [r for r in sorted(records, key=lambda r: r.front["published"]) if r.card.shown_text != long_date(r.card.shown)]
+    out += [
+        "The new pages print a date without a leading zero on the day, as the approved design does. "
+        f"The date is the same day; the old site printed a zero on {len(reset)} posts:",
+        "",
+    ]
+    out += [f"- `{r.slug}`: \"{r.card.shown_text}\" is now \"{long_date(r.card.shown)}\"" for r in reset]
+    out.append("")
     updated = [r for r in records if "updated" in r.front]
     out += [
         "`updated` is set when the last commit that changed the article body is more than one day "
@@ -511,6 +521,18 @@ def write_report(ref: str, records: list[Record], explainer_notes: list[str]) ->
     ]
     for r in sorted(updated, key=lambda r: r.front["updated"]):
         out.append(f"| `{r.slug}` | {r.card.shown:%Y-%m-%d} | {r.front['updated']:%Y-%m-%d} | `{r.history.last_change_commit}` |")
+    out.append("")
+    soon = [r for r in records if "updated" not in r.front and not r.history.last_change_is_first]
+    out += [
+        f"{len(soon)} posts had their body changed after the page was first committed, but within a day of the "
+        "shown date. They carry no `updated` and their pages show no \"Updated\" line:",
+        "",
+    ]
+    for r in sorted(soon, key=lambda r: r.front["published"]):
+        out.append(
+            f"- `{r.slug}`: shown {r.card.shown:%Y-%m-%d}, body last changed "
+            f"{r.history.last_change:%Y-%m-%d} in `{r.history.last_change_commit}`"
+        )
     out.append("")
 
     scanned = [r for r in by("bridge-2") if r.front.get("scanned")]
