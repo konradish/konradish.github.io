@@ -31,7 +31,7 @@ Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv 
 - Lists of posts are made from the records. Do not type one into a template or a page.
 - A page is `dist/x.html`, never `dist/x/index.html`. Internal links are root-absolute with no extension: `/`, `/blog`, `/blog/<slug>`, `/bridge-2`.
 - Every colour is a token at the top of `site.css`. The gate checks text contrast in both themes.
-- Never type a number into a chart. Change the recipe in `tools/chart_data.py` and run it; the build stops on a value with no source. The numbers table in `content/home.yaml` is his text, and the gate holds each cell to the run recorded in `content/charts/`.
+- Never type a number into a chart. Change the recipe in `tools/chart_data.py` and run it; the build stops on a value with no source and on a chart file changed by hand. The numbers table in `content/home.yaml` is his text, and the gate holds each cell to the run recorded in `content/charts/`.
 - Until the cutover, `content/posts/` and `content/bridge-2.md` are the output of `tools/migrate.py`. Change a rule there instead of editing a record.
 - Run `uv run pytest` before every commit. A failure means the tree must not be released.
 

@@ -75,7 +75,7 @@ A Work entry on the home page can carry one or two small charts. Each is drawn a
 
 - `content/charts/<name>.yaml` names the Work entry and, for each chart, the kind, the unit, a caption and rows of label and value. Every value names the commit, file, line and key it was read from. Every number in a caption or a label sits inside a phrase that names the line of the write-up it is quoted from.
 - `tools/chart_data.py` writes that file from a clone of the benchmark repository, at the commit named in the script. To change a chart, change its recipe there and run the script. Do not edit the file.
-- `charts.py` checks the file and works out where each mark goes. `templates/_chart.html` is the markup. The styles are the last block of `static/site.css`. There is one kind so far: `bars`, horizontal bars from one baseline for a few values of one metric.
+- `charts.py` checks the file and works out where each mark goes. `templates/_chart.html` is the markup. The styles are the last block of `static/site.css`. There is one kind so far: `bars`, horizontal bars from one baseline for a few values of one metric. A drawing has no scale of its own: its text is the size of the notes around it at every width and text size, and a narrower column only shortens the bars.
 - The numbers table under the same entry stays typed in `content/home.yaml`, because it is his text. The chart file records the run behind each cell, and the gate holds the table to it.
 
 ```bash
@@ -83,7 +83,7 @@ uv run tools/chart_data.py --repo ../local-llm-benchmarks            # write con
 uv run tools/chart_data.py --repo ../local-llm-benchmarks --check    # fail if a file would change
 ```
 
-The build stops on a value with no source, on a number in a caption or a label that is in no quoted phrase, on a commit that is not a full id, and on a chart file that names no Work entry. `tests/test_charts.py` is part of the gate; the one test that needs the clone is skipped where there is none, and says how to run it. `tools/figures-report.md` lists every value on the page with its source, and the places where the home page text and the data differ.
+The build stops on a value with no source, on a number in a caption or a label that is in no quoted phrase, on a commit that is not a full id, on a chart file that names no Work entry, and on a chart file that is not as the script wrote it: the script seals each file, so a value changed by hand stops the build even where there is no clone to check it against. These checks read numbers and phrases, not meaning: read a new caption against `methodology.md` yourself. `tests/test_charts.py` is part of the gate; the one test that needs the clone is skipped where there is none, and says how to run it. `tools/figures-report.md` lists every value on the page with its source, and the places where the home page text and the data differ.
 
 ## What stops the build
 
