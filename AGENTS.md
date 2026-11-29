@@ -21,8 +21,9 @@ npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787
 - `author` is exactly `konrad` or `bridge-2`.
 - No inline styles or scripts, and nothing loaded from another host. Styles go in `static/site.css`.
 - Never type a list of posts by hand; the build makes every list from the records.
+- Posts are published by the two doors under `scripts/`, which set the author and the times. Their tests run in scratch folders; never point one at a real folder.
 - Commit messages are short, plain descriptions of the change.
 
 ## Not done yet
 
-Nothing on this branch is pushed or deployed; the live site is still `master` on GitHub Pages. The hosting cutover, the publisher scripts under `scripts/` (they still target the old layout and must not be run from this branch), the scheduled publisher and the resume tooling all change in later steps. README.md has the list.
+Nothing on this branch is pushed or deployed; the live site is still `master` on GitHub Pages. The publishing doors under `scripts/` are written for this tree and proven in scratch folders only; they must not be run for real before the cutover. The hosting cutover, the scheduled publisher and the resume tooling all change in later steps. README.md has the list and `docs/cutover.md` the steps.

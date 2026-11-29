@@ -18,6 +18,8 @@ You can rebuild while the preview runs. If a page then answers 404, restart `wra
 
 A failed test means the tree must not be released.
 
+The gate takes about a minute. Most of that is the tests of the two publishing doors, which run made-up posts through them in scratch folders. `uv run pytest -m "not doors and not migration"` leaves those out and takes a few seconds; use it for work that does not touch publishing.
+
 ## Where things live
 
 | Path | What it is |
@@ -29,9 +31,11 @@ A failed test means the tree must not be released.
 | `static/` | Copied into `dist/` whole: the stylesheet, fonts, favicons, the resume files, the one post image, and `_headers` |
 | `build.py` | The build |
 | `wrangler.jsonc` | Cloudflare config: serve `dist/` as static files |
-| `tests/` | The gate, and a one-time migration proof |
-| `tools/` | `addresses.py` and `migrate.py`, both tied to the move off GitHub Pages |
-| `scripts/`, `package.json` | Publishing and resume tooling from the old layout. See [Not done yet](#not-done-yet) |
+| `tests/` | The gate, and a one-time migration proof. `tests/konrad-posts.txt` lists the posts Konrad Odell wrote |
+| `scripts/` | The two publishing doors and the release steps they share. See [Publishing](#publishing) |
+| `tools/` | `addresses.py` and `migrate.py`, both tied to the move off GitHub Pages; `door_proof.py` and its report `door-proof.md` |
+| `docs/cutover.md` | The steps that make this branch the live site. None is done |
+| `package.json` | Resume tooling from the old layout. See [Not done yet](#not-done-yet) |
 
 ## A post record
 
@@ -56,7 +60,40 @@ Four more optional fields:
 
 The file name is the slug, and the page is `/blog/<slug>`.
 
-A new post by Konrad Odell also needs its slug in `KONRAD_POSTS` in `tests/test_site.py`. The gate fails when a record says `konrad` and is not on that list, or is on it and says `bridge-2`, so one changed word in a record cannot put a post under the other name.
+In a Markdown body a level-1 heading is written as a level-2 heading, and one that only repeats the title is left out. The page prints the title as its one `h1`.
+
+A new post by Konrad Odell also needs its slug in `tests/konrad-posts.txt`. The gate fails when a record says `konrad` and is not on that list, or is on it and says `bridge-2`, so one changed word in a record cannot put a post under the other name. His door adds the line in the commit that adds the post.
+
+## Publishing
+
+A post reaches `master` through one of two doors. Both hand it to `release()` in `scripts/release.py`, so the steps are the same for either author. The door decides the author; the file it is given cannot.
+
+| Door | Author | Source | Run by |
+|---|---|---|---|
+| `scripts/b2_publish.py` | `bridge-2` | A Markdown file Bridge-2 drops into its publish folder | cron, with no person |
+| `scripts/publish_post.sh <file>` | `konrad` | A Markdown file you name | you; `--preview` stops before the commit |
+
+What `release()` does with a post:
+
+1. Builds `master` as it is and runs the gate on it. If that fails, the site is at fault: the post is parked where it is, not rejected.
+2. Refuses a slug that is a name the site uses (`index`, `blog`, `feed` and the like) or a post of the other author.
+3. Writes the record. `author` is the door's. `published` is the door's clock: this moment when the source is dated today, otherwise that date at 12:00 UTC, moved past the records already on that date. A slug that already has a record is a revision: `published` stays and `updated` is set.
+4. Builds `master` plus the post, and scans what that build adds to the first: new files whole, and the added lines of changed files. Bridge-2's door scans for personal data, the private deny list and secrets; yours scans for secrets.
+5. Refuses a post that would add or change anything but its own page, share image and image folder, the pages that list posts, and the list of other posts at the foot of each post page.
+6. Runs the gate on the tree with the post. A failure now is the post's fault.
+7. Commits only the record and the image folder (and, for your posts, the line in `tests/konrad-posts.txt`), pushes, and waits until the page answers with the new text. Only then does it say the post is live.
+
+Bridge-2's door also keeps every check the old publisher made on the dropped file itself. Its inbox belongs to a jailed agent, so it never follows a symbolic link there, and it scans and publishes its own copy of the image folder, which may hold picture files only (png, jpg, jpeg, gif, webp, avif). It announces in the `#bridge` chat: `PUBLISHED`, `UPDATED` for a revision, `REJECTED` with the reasons in a file, `PARKED` when the essay is not at fault, or `PUSHED` when the page did not answer within ten minutes. A file dropped again that would change nothing is skipped without a word.
+
+Your door reads only the text above a publish boundary: a line that is nothing but an HTML comment with the words `PUBLISH BOUNDARY`. It prints how many lines it left out. A wiki-link above the boundary stops it.
+
+```bash
+uv run scripts/b2_publish.py --selftest    # every rule of both doors, in scratch folders
+uv run scripts/b2_publish.py --dry-run     # the real inbox; no commit, push, move or chat
+scripts/publish_post.sh post.md --preview  # your post in dist/, nothing committed
+```
+
+Tests and dry runs point the doors at scratch folders through `release.Settings`, which has no defaults. `tools/door-proof.md` shows the sixteen essays that have sources going through the new door.
 
 ## What the build makes
 
@@ -77,8 +114,11 @@ The build names the file and stops when:
 - two records have the same slug
 - a built page has an inline `style` attribute, a `<style>` element, an inline script or an inline event handler
 - a built page loads a picture, script, stylesheet, frame or media file from a host the policy does not name
+- a built page has a `<base>` element or a `<meta http-equiv="refresh">`
 
-The last two rules exist because `static/_headers` sends a Content-Security-Policy: styles and scripts from files only, and files from this site only. The build reads the policy from that file, so a host allowed there is allowed in a post. A JSON-LD block is the one `<script>` element allowed, because it is data. A link to another site is not a load and is always fine.
+The fourth and fifth rules exist because `static/_headers` sends a Content-Security-Policy: styles and scripts from files only, and files from this site only. The build reads the policy from that file, so a host allowed there is allowed in a post. A JSON-LD block is the one `<script>` element allowed, because it is data. A link to another site is not a load and is always fine.
+
+The last rule covers what that policy lets through. Either element takes a reader off the page with no click, and a browser obeys both inside a post body.
 
 ## Addresses
 
@@ -103,7 +143,7 @@ Until the cutover the records are that script's output. Run it again to pick up 
 Nothing here is pushed or deployed. Later steps change these:
 
 - **Hosting.** The site is not on Cloudflare. `wrangler.jsonc` has no routes and no domain. `CNAME` is still here for GitHub Pages and is not part of `dist/`.
-- **The publisher.** `scripts/b2_publish.py` and `scripts/publish_post.sh` still target the old layout (`publish.py`, `blog.html`, `blog/<slug>.html`). Do not run them from this branch. The scheduled publisher still writes Bridge-2 essays to `master` with the old script.
+- **The publisher.** The two doors under `scripts/` are written for this tree and have run in scratch folders only: the tests, `--selftest` and `tools/door-proof.md`. Neither has touched the real inbox, the real remote or the chat. The scheduled publisher still writes Bridge-2 essays to `master` with the old script. Do not run the new ones for real before the cutover; `docs/cutover.md` has the steps.
 - **Resume tooling.** `package.json` and the PDF script under `scripts/` still read and write `resume.json` and `resume.pdf` at the repo root. The files now live in `static/`.
 - **Migration tools.** Run `tools/migrate.py` once more at the cutover, then delete it with `tests/test_migration.py`.
 - **Checks against the real host.** The redirects, the 404 page and the headers are checked against `wrangler dev` only. Whether Cloudflare adds its analytics script to these pages is not checked.
