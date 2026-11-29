@@ -8,7 +8,9 @@ as it was. The build stops, naming the file, when a record is wrong (a missing
 or unknown field, an author other than konrad or bridge-2, two posts with one
 slug) or when a built page carries something the Content-Security-Policy in
 static/_headers would block: an inline style, an inline script, or a picture,
-script, stylesheet or frame from a host the policy does not name.
+script, stylesheet or frame from a host the policy does not name. It also stops on
+the two things that policy lets through and that take a reader off the page with no
+click: a <base> element and a <meta http-equiv="refresh">.
 """
 
 from __future__ import annotations
@@ -321,7 +323,8 @@ class PageCheck(HTMLParser):
     def __init__(self, policy: dict[str, list[str]] | None = None) -> None:
         super().__init__(convert_charrefs=True)
         self.policy = policy
-        self.problems: list[str] = []
+        self.problems: list[str] = []      # what the content policy would block
+        self.leaves: list[str] = []        # what the policy lets through and still takes the reader elsewhere
         self.ids: set[str] = set()
 
     def fetched(self, tag: str, attrs: dict) -> list[tuple[str, str]]:
@@ -348,6 +351,10 @@ class PageCheck(HTMLParser):
             self.problems.append(f"inline style attribute on <{tag}> at {where}")
         if tag == "style":
             self.problems.append(f"<style> element at {where}")
+        if tag == "base":
+            self.leaves.append(f"<base> at {where} changes where every link after it goes")
+        if tag == "meta" and (a.get("http-equiv") or "").strip().lower() == "refresh":
+            self.leaves.append(f'<meta http-equiv="refresh"> at {where} moves the reader to another address')
         if tag == "script" and not a.get("src") and (a.get("type") or "").lower() != "application/ld+json":
             self.problems.append(f"inline script at {where}")
         for name, value in attrs:
@@ -575,10 +582,12 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
             raise BuildError(f"{file}: a page and a file in static/ have the same address")
         text = env.get_template(template).render(**shared, **values)
         if file.endswith(".html"):
-            problems = scan_page(text, policy).problems
-            if problems:
-                source = values["post"].source if "post" in values else template
-                raise BuildError(f"{source}: {file} would be blocked by the content policy: {'; '.join(problems)}")
+            check = scan_page(text, policy)
+            source = values["post"].source if "post" in values else template
+            if check.problems:
+                raise BuildError(f"{source}: {file} would be blocked by the content policy: {'; '.join(check.problems)}")
+            if check.leaves:
+                raise BuildError(f"{source}: {file} would send the reader elsewhere by itself: {'; '.join(check.leaves)}")
         rendered[file] = text
         written[values.get("path") or "/" + file] = out / file
 

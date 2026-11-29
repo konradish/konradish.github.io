@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -376,7 +377,7 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
     for k in ("title", "excerpt"):
         if isinstance(fm[k], (bool, list, dict)):
             raise ValueError(f"frontmatter '{k}' must be text")
-        fm[k] = str(fm[k])
+        fm[k] = " ".join(str(fm[k]).split())   # one line: these go into lists, log lines and announcements
     tags = fm.get("tags") or []
     tags = [tags] if isinstance(tags, str) else tags
     if not isinstance(tags, list) or any(isinstance(t, (list, dict)) for t in tags):
@@ -421,6 +422,63 @@ def map_poem(body: str) -> tuple[str, int]:
                     count += 1
         out.append(line)
     return "".join(out), count
+
+
+def read_regular(path: Path) -> bytes:
+    """The bytes of a regular file, opened so that a symbolic link is refused, not followed."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as file:
+            return file.read()
+    finally:
+        os.close(fd)
+
+
+def hold_folder(source: Path, target: Path) -> list[str]:
+    """Copy a dropped folder into a place only the publisher writes, and say what is wrong with
+    it. Every folder and file is opened without following a symbolic link, so a link put there
+    at any moment is refused, never read. What is scanned afterwards is this copy, and so is
+    what is published; a file swapped in the drop folder later changes nothing."""
+    problems: list[str] = []
+
+    def copy(folder_fd: int, into: Path, shown: str) -> None:
+        into.mkdir()
+        for entry in sorted(os.scandir(folder_fd), key=lambda e: e.name):
+            rel_name = f"{shown}{entry.name}"
+            try:
+                fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+            except OSError:
+                problems.append(f"image folder: {rel_name} is a symbolic link or cannot be opened")
+                continue
+            try:
+                mode = os.fstat(fd).st_mode
+                if stat.S_ISDIR(mode):
+                    if not IMAGE_NAME.fullmatch(entry.name):
+                        problems.append(f"image folder: the folder name {rel_name!r} must be letters, digits, dot, hyphen and underscore")
+                    else:
+                        copy(fd, into / entry.name, rel_name + "/")
+                elif not stat.S_ISREG(mode):
+                    problems.append(f"image folder: {rel_name} is not a regular file")
+                elif Path(entry.name).suffix.lower() not in IMAGE_TYPES or not IMAGE_NAME.fullmatch(entry.name):
+                    problems.append(f"image folder: {rel_name} is not a picture this site publishes "
+                                    f"(allowed: {' '.join(sorted(IMAGE_TYPES))}; names of letters, digits, dot, hyphen, underscore)")
+                else:
+                    with os.fdopen(fd, "rb", closefd=False) as file, (into / entry.name).open("wb") as out:
+                        shutil.copyfileobj(file, out)
+            finally:
+                os.close(fd)
+
+    try:
+        top = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+    except OSError:
+        return [f"image folder {source.name}/ is a symbolic link or not a folder"]
+    try:
+        copy(top, target, "")
+    finally:
+        os.close(top)
+    return problems
 
 
 def image_problems(folder: Path) -> list[str]:

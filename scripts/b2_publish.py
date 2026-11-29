@@ -3,7 +3,7 @@
 b2_publish.py -- the Bridge-2 door: host-side publisher for Bridge-2 essays.
 
 Bridge-2 (jailed, no git, no network) drops a finished essay as Markdown into
-    /home/kodell/bridge-container/home/output/publish/<slug>.md
+    ~/bridge-container/home/output/publish/<slug>.md
 with front matter (title, date, tags, excerpt; optional slug and hero).
 Images go in a sibling folder named after the slug.
 
@@ -23,6 +23,10 @@ The steps from 3 on are scripts/release.py, which the door for Konrad Odell's po
 A slug that is new is announced PUBLISHED. A slug that is already a Bridge-2 essay is a
 revision: UPDATED when the site would change, SKIP (no commit, no announcement) when it
 would not. A slug that is one of Konrad Odell's posts, or a name the site uses, is refused.
+
+The inbox belongs to a jailed agent, so the door never follows a symbolic link in it: not the
+dropped file, not a file in its image folder, not the folders it moves things into. It scans
+and publishes its own copy of the image folder, taken once.
 
 Fail closed: any scanner hit, any parse error, any build stop the essay causes -> rejected,
 nothing pushed. When the site itself is broken, or git or the network fails, the essay is not
@@ -105,6 +109,18 @@ def ensure_site_checkout(settings: Settings) -> None:
         raise Parked("git", f"cannot bring the publisher's checkout to origin/{branch}: {e}") from None
 
 
+def label(md: Path) -> str:
+    """A file name fit for a log line and a chat line: printable ASCII only."""
+    return re.sub(r"[^ -~]", "?", md.name)
+
+
+def odd_folders(folders: Folders) -> list[str]:
+    """The inbox, its parent and its two side folders must be real folders. A symbolic link in
+    their place would have the publisher read, move and write files somewhere else on the host."""
+    paths = (folders.inbox.parent, folders.inbox, folders.published, folders.rejected)
+    return ["/".join(path.parts[-2:]) for path in paths if path.is_symlink() or (os.path.lexists(path) and not path.is_dir())]
+
+
 def put(source: Path, target: Path) -> None:
     """Move a file or a folder to a place, replacing what is there."""
     if target.is_dir() and not target.is_symlink():
@@ -114,34 +130,41 @@ def put(source: Path, target: Path) -> None:
     shutil.move(str(source), str(target))
 
 
-def move_drop(md: Path, slug: str, folder: Path) -> None:
+def move_drop(md: Path, slug: str, folder: Path, folders: Folders) -> None:
+    """The dropped file and its image folder, out of the inbox. The links themselves are moved,
+    never what they point at, and never one of the publisher's own two folders."""
+    if folder.is_symlink():
+        raise RuntimeError(f"{'/'.join(folder.parts[-2:])} is a symbolic link; nothing was moved")
     folder.mkdir(parents=True, exist_ok=True)
     put(md, folder / md.name)
     img = md.parent / slug
-    if img.is_dir() or img.is_symlink():
+    if (img.is_dir() or img.is_symlink()) and img not in (folders.published, folders.rejected):
         put(img, folder / slug)
 
 
 def reject(md: Path, slug: str, reasons: list[str], folders: Folders, settings: Settings, dry_run: bool) -> None:
-    settings.log(f"REJECT {md.name}: {len(reasons)} reason(s)")
+    settings.log(f"REJECT {label(md)}: {len(reasons)} reason(s)")
     for r in reasons:
         settings.log(f"   - {r}")
     if dry_run:
         return
-    move_drop(md, slug, folders.rejected)
-    (folders.rejected / f"{md.stem}.reason.txt").write_text("\n".join(reasons) + "\n")
-    settings.chat(f"[site-publisher] REJECTED {md.name}: {len(reasons)} reason(s). Reasons in "
-                  f"output/publish/rejected/{md.stem}.reason.txt. Nothing was pushed. Fix and re-drop the file.")
+    stem = md.stem
+    move_drop(md, slug, folders.rejected, folders)
+    (folders.rejected / f"{stem}.reason.txt").write_text("\n".join(reasons) + "\n")
+    settings.chat(f"[site-publisher] REJECTED {label(md)}: {len(reasons)} reason(s). Reasons in "
+                  f"output/publish/rejected/{label(Path(stem))}.reason.txt. Nothing was pushed. Fix and re-drop the file.")
 
 
-def read_drop(md: Path, settings: Settings, deny_terms: list[str]) -> Source:
-    """One dropped file as a Source, after every check that needs only the file itself."""
-    if md.is_symlink() or not md.is_file():
-        raise Refused(["the drop is not a regular file; a symbolic link is never read"])
+def read_drop(md: Path, folders: Folders, settings: Settings, deny_terms: list[str], hold: Path) -> Source:
+    """One dropped file as a Source, after every check that needs only the file itself. `hold`
+    is an empty folder of the publisher's own: the image folder is copied there once, and that
+    copy is what is scanned and what is published."""
     try:
-        text = md.read_text(encoding="utf-8")
+        text = rel.read_regular(md).decode("utf-8")
     except UnicodeDecodeError:
         raise Refused(["the drop is not UTF-8 text"]) from None
+    except OSError:
+        raise Refused(["the drop is not a regular file; a symbolic link is never read"]) from None
     try:
         fm, body = rel.parse_source(text, settings.now().date())
     except Exception as e:
@@ -150,30 +173,30 @@ def read_drop(md: Path, settings: Settings, deny_terms: list[str]) -> Source:
     if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
         raise Refused([f"slug {slug!r} must be lowercase-kebab"])
 
+    img = md.parent / slug
+    if img in (folders.published, folders.rejected):
+        raise Refused([f"slug {slug!r} is the name of one of the publisher's own folders; choose another"])
+
     # Pass 1: the source
     reasons = rel.pii_scan(text, deny_terms, "markdown")
-    img = md.parent / slug
+    (hold / "source.md").write_text(text, encoding="utf-8")
     has_images = img.is_dir() or img.is_symlink()
-    image_reasons = rel.image_problems(img) if has_images else []
-    with tempfile.TemporaryDirectory() as td:
-        shutil.copy(md, Path(td) / md.name)
-        if has_images and not image_reasons:
-            shutil.copytree(img, Path(td) / slug, symlinks=True)
-        reasons += settings.gitleaks(Path(td), "source")
+    image_reasons = rel.hold_folder(img, hold / slug) if has_images else []
+    reasons += settings.gitleaks(hold, "source")
     reasons += image_reasons
     if reasons:
         raise Refused(reasons)
 
     body, poems = rel.map_poem(body)
     mapped = [f'{poems} poem wrapper{"" if poems == 1 else "s"} to class="poem"'] if poems else []
-    return Source(name=md.name, slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
-                  hero=fm.get("hero"), body=body, images=img if has_images else None, mapped=mapped)
+    return Source(name=label(md), slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
+                  hero=fm.get("hero"), body=body, images=hold / slug if has_images else None, mapped=mapped)
 
 
 def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str], dry_run: bool) -> bool:
     """One inbox file, start to finish. True when nothing needs attention: published, updated,
     skipped, or a clean dry run. False when rejected or pushed and not live. Parked is raised."""
-    say, slug = settings.log, md.stem
+    say, slug, name = settings.log, md.stem, label(md)
     state = rel.read_state(settings.state_file)
     pending = state.setdefault("pending", {})
     note = lambda outcome: f" (mapped: {', '.join(outcome.mapped)})" if outcome.mapped else ""
@@ -185,31 +208,32 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
             pending[outcome.slug] = {"word": word, "commit": outcome.commit, "url": outcome.url,
                                      "needles": outcome.needles, "title": outcome.title}
             rel.write_state(settings.state_file, state)
-            say(f"PUSHED {md.name}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
+            say(f"PUSHED {name}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
             settings.chat(f"[site-publisher] PUSHED \"{outcome.title}\": pushed, not live yet. Commit {outcome.commit[:7]}. "
                           f"{outcome.url} did not show it within {rel.LIVE_WAIT // 60} minutes, so it is not announced as {word}. "
                           "Leave the file where it is: the publisher looks again on its next run.")
             return
         if pending.pop(outcome.slug, None) is not None:
             rel.write_state(settings.state_file, state)
-        move_drop(md, outcome.slug, folders.published)
-        say(f"{word} {md.name} -> {outcome.url}{note(outcome)}")
+        move_drop(md, outcome.slug, folders.published, folders)
+        say(f"{word} {name} -> {outcome.url}{note(outcome)}")
         how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
         settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
                       "Source moved to output/publish/published/.")
 
-    try:
-        source = read_drop(md, settings, deny_terms)
-        slug = source.slug
-        ensure_site_checkout(settings)
-        outcome = rel.release(source, DOOR, settings, dry_run=dry_run, announce=announce)
-    except Refused as refused:
-        reject(md, slug, refused.reasons, folders, settings, dry_run)
-        return False
+    with tempfile.TemporaryDirectory(prefix="drop-") as hold:
+        try:
+            source = read_drop(md, folders, settings, deny_terms, Path(hold))
+            slug = source.slug
+            ensure_site_checkout(settings)
+            outcome = rel.release(source, DOOR, settings, dry_run=dry_run, announce=announce)
+        except Refused as refused:
+            reject(md, slug, refused.reasons, folders, settings, dry_run)
+            return False
 
     address = rel.build.post_url(slug)
     if outcome.kind == "dry-run":
-        say(f"DRY-RUN OK {md.name} -> {address} (clean; not committed){note(outcome)}")
+        say(f"DRY-RUN OK {name} -> {address} (clean; not committed){note(outcome)}")
         return True
     if outcome.kind == "skip":
         waiting = pending.get(slug)
@@ -220,18 +244,18 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
                 outcome.new = waiting["word"] == "PUBLISHED"
                 announce(outcome)
                 return True
-            say(f"PUSHED {md.name}: still not live (commit {str(waiting.get('commit'))[:7]})")
+            say(f"PUSHED {name}: still not live (commit {str(waiting.get('commit'))[:7]})")
             return False
-        say(f"SKIP {md.name}: {address} is already published and would not change; not announced")
+        say(f"SKIP {name}: {address} is already published and would not change; not announced")
         if not dry_run:
-            move_drop(md, slug, folders.published)
+            move_drop(md, slug, folders.published, folders)
         return True
     return outcome.kind in ("published", "updated")
 
 
-def park(md: Path, parked: Parked, settings: Settings, dry_run: bool) -> None:
+def park(what: str, parked: Parked, settings: Settings, dry_run: bool) -> None:
     """The essay is fine as far as anyone knows; something else is not. Say so once."""
-    settings.log(f"PARKED {md.name}: {parked.message}")
+    settings.log(f"PARKED {what}: {parked.message}")
     if dry_run:
         return
     state = rel.read_state(settings.state_file)
@@ -240,7 +264,7 @@ def park(md: Path, parked: Parked, settings: Settings, dry_run: bool) -> None:
         return
     state["parked"] = mark
     rel.write_state(settings.state_file, state)
-    settings.chat(f"[site-publisher] PARKED {md.name}: not published, and the essay is not at fault. "
+    settings.chat(f"[site-publisher] PARKED {what}: not published, and the essay is not at fault. "
                   f"Konrad: {parked.message[:300]} "
                   "The file stays in output/publish/ and the publisher tries again on every run. This is said once.")
 
@@ -254,6 +278,11 @@ def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
             settings.log("another run holds the lock; exiting")
             return 0
         deny_terms = rel.load_deny_terms(settings.deny_file)
+        odd = odd_folders(folders)
+        if odd:
+            park("the inbox", Parked("folders", f"{', '.join(odd)} is a symbolic link or not a folder. "
+                                                "The publisher reads and writes real folders only."), settings, dry_run)
+            return 1
         if not dry_run:
             folders.inbox.mkdir(parents=True, exist_ok=True)
         inbox = sorted(p for p in folders.inbox.glob("*.md"))
@@ -266,10 +295,10 @@ def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
                 if not process(md, folders, settings, deny_terms, dry_run):
                     rc = 1
             except Parked as parked:
-                park(md, parked, settings, dry_run)
+                park(label(md), parked, settings, dry_run)
                 return 1  # whatever is wrong is not this file, so the files after it wait too
             except Exception as e:
-                settings.log(f"ERROR {md.name}: {e}")
+                settings.log(f"ERROR {label(md)}: {e}")
                 rc = 1
             else:
                 state = rel.read_state(settings.state_file)

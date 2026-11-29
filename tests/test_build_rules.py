@@ -260,6 +260,19 @@ def test_a_markdown_body_is_rendered(content):
     assert "“quote”" in prose.get_text()
 
 
+@pytest.mark.parametrize("body,part", [
+    ('<meta http-equiv="refresh" content="0; url=https://example.com/">', '<meta http-equiv="refresh"> at line'),
+    ('<META HTTP-EQUIV="Refresh" content="5">', '<meta http-equiv="refresh"> at line'),
+    ('<base href="https://example.com/">', "<base> at line"),
+    ('<p>Words.</p>\n<base target="_blank">', "<base> at line"),
+])
+def test_a_page_that_would_send_the_reader_elsewhere_by_itself_stops_the_build(content, body, part):
+    """The content policy has no word for these two, and a browser obeys both inside a post body."""
+    path = post(content, "a-post.md", GOOD, body)
+    message = stops(content)
+    assert str(path) in message and "blog/a-post.html would send the reader elsewhere by itself" in message and part in message
+
+
 def test_a_level_1_heading_in_a_body_becomes_level_2_and_one_that_repeats_the_title_is_left_out(content):
     """The template prints the title as the one h1 of the page."""
     body = "# It's \"A Post\" -- again\n\nFirst words.\n\n# A later part\n\nMore.\n\n<h1 class=\"x\">Typed as HTML</h1>\n"

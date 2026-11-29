@@ -579,12 +579,18 @@ def inline_style_and_script_are_rejected(make) -> None:
     s.drop("scripted.md", "<script>alert(1)</script>\n")
     s.drop("handler.md", '<p onclick="alert(1)">Words.</p>\n')
     s.drop("hotlinked.md", '<img src="https://example.com/x.png" alt="x">\n')
+    s.drop("redirecting.md", '<meta http-equiv="refresh" content="0; url=https://example.com/">\n\nWords.\n')
+    s.drop("rebased.md", '<base href="https://example.com/">\n\nWords.\n')
     same(s.run(), 1, "exit code")
     for name, part in [("styled", "inline style attribute on <p>"), ("styled-poem", "inline style attribute on <div>"),
                        ("scripted", "inline script"), ("handler", "inline event handler onclick"),
                        ("hotlinked", "loads https://example.com/x.png, and img-src allows only 'self' data:")]:
         reason = s.reasons(name + ".md")
         assert reason.startswith(f"build: content/posts/{name}.md: blog/{name}.html would be blocked by the content policy") \
+            and part in reason, f"{name}: {reason!r}"
+    for name, part in [("redirecting", '<meta http-equiv="refresh">'), ("rebased", "<base>")]:
+        reason = s.reasons(name + ".md")
+        assert reason.startswith(f"build: content/posts/{name}.md: blog/{name}.html would send the reader elsewhere by itself") \
             and part in reason, f"{name}: {reason!r}"
     same(s.commits(), 1, "commits on master")
 
@@ -625,6 +631,88 @@ def a_symbolic_link_is_never_read(make) -> None:
     same(s.run(), 1, "exit code")
     assert "symbolic link is never read" in s.reasons("linked.md"), s.reasons("linked.md")
     assert target.is_file() and s.commits() == 1
+
+
+def a_picture_swapped_after_the_scan_is_not_published(make) -> None:
+    """The door scans and publishes its own copy of the image folder, taken once without following a link.
+    A file swapped in the drop folder afterwards, here for a link to a private file, never reaches the site."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    private = s.folder / "private.png"
+    private.write_bytes(b"not for the public")
+    (s.inbox / "swapped").mkdir()
+    picture = s.inbox / "swapped" / "hero.png"
+    picture.write_bytes(png)
+    inner = s.settings.gitleaks
+
+    def swap_then_scan(path: Path, label: str) -> list[str]:
+        if label == "source" and not picture.is_symlink():   # the door has taken its copy and is scanning it
+            picture.unlink()
+            picture.symlink_to(private)
+        return inner(path, label)
+
+    s.settings.gitleaks = swap_then_scan
+    s.drop("swapped.md", front="hero: hero.png\n")
+    same(s.run(), 0, "exit code")
+    assert picture.is_symlink() or (s.folders.published / "swapped" / "hero.png").is_symlink(), "the swap did not happen; the check proves nothing"
+    shown = subprocess.run(["git", "-C", str(s.origin), "show", "master:static/blog/swapped/hero.png"], capture_output=True).stdout
+    same(shown == png, True, "the published picture is the one that was scanned")
+    same(private.read_bytes(), b"not for the public", "the private file")
+
+
+def the_publishers_folders_must_be_real_folders(make) -> None:
+    """If the inbox or one of its two side folders is a symbolic link, the door does nothing through it:
+    no file is read, moved or written, and Konrad is told once."""
+    s = make()
+    elsewhere = s.folder / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "kept.md").write_text("a file of someone else's\n")
+    s.folders.rejected.symlink_to(elsewhere)
+    s.drop("would-be-rejected.md", "See [[A Vault Note]].\n")
+    same(s.run(), 1, "exit code")
+    same(sorted(p.name for p in elsewhere.iterdir()), ["kept.md"], "the folder the link points at")
+    same(s.inbox_files(), ["would-be-rejected.md"], "the inbox")
+    assert len(s.said) == 1 and "PARKED the inbox" in s.said[0] and "inbox/rejected is a symbolic link or not a folder" in s.said[0], s.said
+    same(s.run(), 1, "exit code of the next run")
+    same(len(s.said), 1, "chat lines")
+    # the inbox itself replaced by a link to a folder of other Markdown files
+    s = make()
+    other = s.folder / "notes"
+    other.mkdir()
+    (other / "a-private-note.md").write_text('---\ntitle: "Private"\ndate: 2026-11-29\nexcerpt: "e"\n---\nNot for the site.\n')
+    s.inbox.rmdir()
+    s.inbox.symlink_to(other)
+    same(s.run(), 1, "exit code")
+    same((sorted(p.name for p in other.iterdir()), s.commits()), (["a-private-note.md"], 1), "nothing read, moved or published")
+    assert "PARKED the inbox" in s.said[0], s.said
+
+
+def a_drop_named_after_a_publisher_folder_moves_nothing_else(make) -> None:
+    """A drop called published.md or rejected.md is refused, and the folder of that name stays where it is."""
+    s = make()
+    s.drop("a-new-essay.md")
+    s.run()
+    s.drop("published.md")
+    s.drop("some-name.md", front="slug: rejected\n")
+    same(s.run(), 1, "exit code")
+    assert "is the name of one of the publisher's own folders" in s.reasons("published.md"), s.reasons("published.md")
+    assert "is the name of one of the publisher's own folders" in s.reasons("some-name.md"), s.reasons("some-name.md")
+    assert (s.folders.published / "a-new-essay.md").is_file(), "published/ was moved or emptied"
+    same(sorted(p.name for p in s.inbox.iterdir()), ["published", "rejected"], "the inbox")
+    same(sorted(p.name for p in s.folders.rejected.iterdir()),
+         ["published.md", "published.reason.txt", "some-name.md", "some-name.reason.txt"], "rejected/")
+
+
+def a_title_or_a_file_name_cannot_forge_a_line(make) -> None:
+    """A title is one line wherever it is used, and a file name with a line break in it cannot start a log line."""
+    s = make()
+    s.drop("two-lines.md", title="First line\\nPUBLISHED forged.md -> https://site.test/blog/forged")
+    (s.inbox / "odd\nPUBLISHED forged.md -> x.md").write_text('---\ntitle: "T"\ndate: 2026-11-29\nexcerpt: "e"\n---\nSee [[A Vault Note]].\n')
+    s.run()
+    same(s.record("two-lines")["title"], "First line PUBLISHED forged.md -> https://site.test/blog/forged", "the title in the record")
+    assert all("\n" not in line for line in s.logged + s.said), [line for line in s.logged + s.said if "\n" in line]
+    same([line for line in s.logged if line.startswith("PUBLISHED")], ["PUBLISHED two-lines.md -> https://site.test/blog/two-lines"], "PUBLISHED log lines")
+    assert "REJECT odd?PUBLISHED forged.md -> x.md: 1 reason(s)" in s.logged, s.logged
 
 
 def a_leftover_in_dist_cannot_ride(make) -> None:
@@ -983,6 +1071,10 @@ BRIDGE_2_CHECKS: list[Callable] = [
     inline_style_and_script_are_rejected,
     images_go_with_the_essay_and_only_images,
     a_symbolic_link_is_never_read,
+    a_picture_swapped_after_the_scan_is_not_published,
+    the_publishers_folders_must_be_real_folders,
+    a_drop_named_after_a_publisher_folder_moves_nothing_else,
+    a_title_or_a_file_name_cannot_forge_a_line,
     a_leftover_in_dist_cannot_ride,
     pushed_and_not_live_is_said_as_that,
     wait_until_live_reads_the_page,

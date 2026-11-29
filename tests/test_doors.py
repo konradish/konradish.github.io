@@ -12,7 +12,7 @@ is not installed.
 
 These tests are marked `doors`. When a door runs the gate on a tree it leaves them out, because
 they would start the doors again; the gate a person or the host's build runs includes them.
-`uv run pytest -m "not doors"` is the quick gate for work that does not touch publishing.
+`uv run pytest -m "not doors and not migration"` is the quick gate for work that does not touch publishing.
 """
 
 from __future__ import annotations
