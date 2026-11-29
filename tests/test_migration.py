@@ -106,6 +106,19 @@ def record(slug: str) -> tuple[dict, str]:
     return yaml.safe_load(front), body.rstrip("\n")
 
 
+def has_commit(commit: str) -> bool:
+    found = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True)
+    return found.returncode == 0
+
+
+if not has_commit(REF):
+    # A shallow clone, such as the one Cloudflare's build makes, does not hold the old commit.
+    # The standing gate leaves this file out, but pytest still has to be able to import it.
+    pytest.skip(
+        f"commit {REF[:7]} is not in this clone (a shallow clone?); the migration proof needs the full history",
+        allow_module_level=True,
+    )
+
 SLUGS = sorted(
     p[len("blog/"):-len(".html")]
     for p in git("ls-tree", "-r", "--name-only", REF, "blog/").splitlines()
