@@ -277,6 +277,23 @@ def write_state(path: Path, state: dict) -> None:
 
 # ---------------------------------------------------------------- settings
 
+# Every name a real run reads from the environment: the first seven here, the last four in
+# b2_publish.Folders.real. A test keeps this list equal to the names the two files read.
+ENV_NAMES = ("SITE_PUBLISH_SITE_DIR", "SITE_PUBLISH_REMOTE", "SITE_PUBLISH_BRANCH", "SITE_PUBLISH_SITE_URL",
+             "SITE_PUBLISH_DENY_FILE", "SITE_PUBLISH_STATE_FILE", "SITE_PUBLISH_CHAT_URL",
+             "SITE_PUBLISH_INBOX", "SITE_PUBLISH_PUBLISHED", "SITE_PUBLISH_REJECTED", "SITE_PUBLISH_LOCK")
+
+
+def known_names_only(env) -> None:
+    """Stop when the environment holds a SITE_PUBLISH_ name that nothing reads. Each setting falls
+    back to its real value when its name is absent, so a misspelled name meant to point a trial
+    run at a scratch folder would point it at the real one without a word."""
+    unknown = sorted(name for name in env if name.startswith("SITE_PUBLISH_") and name not in ENV_NAMES)
+    if unknown:
+        raise SystemExit(f"unknown name in the environment: {', '.join(unknown)}. Nothing was run, because the real value "
+                         f"would have been used in its place. The names are: {', '.join(ENV_NAMES)}")
+
+
 @dataclass
 class Settings:
     """Everything a release touches outside its scratch folders. No field has a default, so a
@@ -301,6 +318,7 @@ class Settings:
         """The values the publisher runs with. Each path, the remote, the site address and
         the chat hook can be changed by an environment variable."""
         env = os.environ if env is None else env
+        known_names_only(env)
         config = HOME / ".config/site-publish"
         values = dict(
             site_dir=Path(env.get("SITE_PUBLISH_SITE_DIR", HOME / "src/konradish.github.io-publish")),

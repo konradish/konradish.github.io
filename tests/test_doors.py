@@ -18,6 +18,7 @@ they would start the doors again; the gate a person or the host's build runs inc
 from __future__ import annotations
 
 import dataclasses
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -148,6 +149,20 @@ def test_the_real_settings_come_from_the_environment(tmp_path):
     assert real_folders.inbox == home / "bridge-container/home/output/publish"
     assert real_folders.lock == home / ".config/site-publish/.lock"
     assert (real.push, real.wait_live, real.gate, real.gitleaks) == (rel.git_push, rel.wait_until_live, rel.run_gate, rel.gitleaks_scan)
+
+
+def test_a_misspelled_setting_stops_the_run(tmp_path):
+    """Each setting falls back to its real value when its name is absent from the environment. A name
+    that is nearly right would do the same without a word, so it stops the run instead."""
+    for kind in (rel.Settings, b2_publish.Folders):
+        with pytest.raises(SystemExit) as stopped:
+            kind.real({"SITE_PUBLISH_INBOX": str(tmp_path / "inbox"), "SITE_PUBLISH_SITE_DIRECTORY": str(tmp_path / "clone")})
+        assert "unknown name in the environment: SITE_PUBLISH_SITE_DIRECTORY." in str(stopped.value)
+        kind.real({"SITE_PUBLISH_INBOX": str(tmp_path / "inbox"), "SITE_PUBLISHER": "another program's name"})
+    # the list is the names the two files read, no more and no fewer
+    code = (ROOT / "scripts/release.py").read_text() + (ROOT / "scripts/b2_publish.py").read_text()
+    read = set(re.findall(r'env\.get\("(SITE_PUBLISH_[A-Z_]+)"', code))
+    assert read == set(rel.ENV_NAMES) and len(rel.ENV_NAMES) == len(set(rel.ENV_NAMES))
 
 
 def test_the_gate_a_door_runs_leaves_out_the_door_tests_and_the_migration_proof():

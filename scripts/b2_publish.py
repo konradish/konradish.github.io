@@ -84,6 +84,7 @@ class Folders:
     @classmethod
     def real(cls, env: dict[str, str] | None = None) -> "Folders":
         env = os.environ if env is None else env
+        rel.known_names_only(env)
         inbox = Path(env.get("SITE_PUBLISH_INBOX", HOME / "bridge-container/home/output/publish"))
         return cls(
             inbox=inbox,
