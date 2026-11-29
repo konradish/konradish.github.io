@@ -1,0 +1,339 @@
+"""The charts on the home page, as part of the standing gate.
+
+Every number a chart shows is in content/charts/ with the place it was read from, the page
+shows those numbers and no others, and the bars are as long as the numbers say.
+
+One test needs a clone of the benchmark repository, to prove that tools/chart_data.py makes
+the same files again from the pinned commit. It is skipped, and says so, where there is none:
+
+    git clone https://github.com/konradish/local-llm-benchmarks ../local-llm-benchmarks
+    uv run pytest tests/test_charts.py -rs
+
+or set LOCAL_LLM_BENCHMARKS to a clone kept somewhere else.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+import build
+import charts
+from conftest import ROOT
+
+sys.path.insert(0, str(ROOT / "tools"))
+
+import chart_data  # noqa: E402
+
+FILES = sorted((ROOT / "content" / "charts").glob("*.yaml"))
+DATA = {path: yaml.safe_load(path.read_text(encoding="utf-8")) for path in FILES}
+CHARTS = [(path, chart) for path, data in DATA.items() for chart in data["charts"]]
+
+
+def plain(words: str) -> str:
+    return " ".join(words.replace("\u00a0", " ").split())
+
+
+def drawn(site, chart_id: str):
+    return site.pages["/"].find("svg", attrs={"aria-labelledby": re.compile(rf"^chart-{chart_id}-t ")}).find_parent("figure")
+
+
+def bar(path) -> tuple[float, float]:
+    """(where a bar starts, how long it is), read from the path the page draws."""
+    start, length, end = re.fullmatch(r"M(\S+) \S+h(\S+)a(\S+) .*z", path["d"]).groups()
+    return float(start), float(length) + float(end)
+
+
+# ---------------------------------------------------------------- the data
+
+def test_there_is_chart_data():
+    assert FILES and CHARTS
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda p: p.name)
+def test_every_value_names_its_source(path):
+    data = charts.load(path, build.BuildError)   # the build's own check: a value without a source stops it
+    assert re.fullmatch(r"[0-9a-f]{40}", data["commit"]), "a branch name or a short id is not one state of the repository"
+    assert data["repo"].startswith("https://github.com/")
+    measured = [row for chart in data["charts"] for row in chart["rows"]] + data["table"]
+    assert measured
+    for found in measured:
+        source = found["source"]
+        assert set(source) == {"path", "line", "run", "key"} and all(source.values()), found
+        assert isinstance(source["line"], int) and source["line"] >= 1, found
+        assert isinstance(found["value"], (int, float)) and not isinstance(found["value"], bool), found
+    for chart in data["charts"]:
+        assert set(chart["printed"]) == {"path", "line"}, chart["id"]
+
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_every_number_in_a_caption_or_label_is_inside_a_quoted_phrase(path, chart):
+    """A caption may carry a number only inside a phrase that names the line it is quoted from."""
+    quoted = [plain(word["say"]) for word in chart["words"]]
+    for piece in [chart["caption"], *(row["label"] for row in chart["rows"])]:
+        left = plain(piece)
+        for phrase in sorted(quoted, key=len, reverse=True):
+            left = left.replace(phrase, " ")
+        assert not re.search(r"\d", left), f"{chart['id']}: a number outside every quoted phrase in {piece!r}"
+    assert all(word["path"] and word["line"] >= 1 for word in chart["words"])
+
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_chart_words_keep_his_rules(path, chart):
+    """Plain labels: no dash used as punctuation, no exclamation mark, no emoji, and one word never."""
+    for piece in [chart["caption"], *(row["label"] for row in chart["rows"])]:
+        assert not re.search(r"[\u2014\u2013!]", piece), piece
+        assert "expert" not in piece.lower(), piece
+        assert all(ord(c) < 0x7f or c == "\u00a0" for c in piece), piece
+    assert plain(chart["caption"]).lower().count(chart["unit"].lower()) == 1, "the unit is named once"
+    assert not any(chart["unit"].lower() in row["label"].lower() for row in chart["rows"])
+
+
+def test_at_most_two_charts_under_an_entry():
+    """They are small and there are few of them. More than two turns the entry into a dashboard."""
+    for path, data in DATA.items():
+        assert len(data["charts"]) <= 2, path.name
+
+
+def test_regenerating_from_the_pinned_commit_gives_the_same_files():
+    clone = chart_data.default_clone()
+    how = (f"clone {chart_data.REPO} to {clone}, or set LOCAL_LLM_BENCHMARKS to a clone, to run this proof")
+    if not (clone / ".git").exists():
+        pytest.skip(f"no clone of the benchmark repository at {clone}: {how}")
+    has_commit = subprocess.run(["git", "-C", str(clone), "cat-file", "-e", chart_data.COMMIT + "^{commit}"], capture_output=True)
+    if has_commit.returncode != 0:
+        pytest.skip(f"the clone at {clone} does not have commit {chart_data.COMMIT}: run git fetch there")
+    made = chart_data.generate(clone)
+    assert sorted(made) == FILES, "a file under content/charts/ with no recipe, or a recipe with no file"
+    for path, text in made.items():
+        assert path.read_text(encoding="utf-8") == text, f"{path.name} is not what tools/chart_data.py writes from {chart_data.COMMIT[:7]}"
+    assert {data["commit"] for data in DATA.values()} == {chart_data.COMMIT}
+
+
+# ---------------------------------------------------------------- the page
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_the_values_on_the_page_are_the_values_in_the_data(site, path, chart):
+    figure = drawn(site, chart["id"])
+    values = [charts.shown(row["value"], chart["decimals"]) for row in chart["rows"]]
+    texts = [text.get_text() for text in figure.svg.find_all("text")]
+    assert texts == [piece for row, value in zip(chart["rows"], values) for piece in (row["label"], value)]
+    link = figure.figcaption.find("a")
+    assert link.get_text() == "Data"
+    assert link["href"] == f"{DATA[path]['repo']}/blob/{DATA[path]['commit']}/{chart['data']}"
+    link.extract()
+    assert plain(figure.figcaption.get_text()) == plain(chart["caption"])
+
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_each_bar_is_as_long_as_its_value_says(site, path, chart):
+    """One baseline, and lengths in proportion: the longest bar is the largest value."""
+    bars = [bar(mark) for mark in drawn(site, chart["id"]).svg.find_all("path")]
+    values = [row["value"] for row in chart["rows"]]
+    assert len(bars) == len(values)
+    assert len({start for start, _ in bars}) == 1, "the bars do not start on one line"
+    longest = max(length for _, length in bars)
+    for (_, length), value in zip(bars, values):
+        assert length == pytest.approx(longest * value / max(values), abs=0.06), value
+    width = float(drawn(site, chart["id"]).svg["viewbox"].split()[2])
+    assert all(start + length < width for start, length in bars)
+
+
+def test_charts_under_one_entry_share_a_baseline(site):
+    for path, data in DATA.items():
+        starts = {bar(mark)[0] for chart in data["charts"] for mark in drawn(site, chart["id"]).svg.find_all("path")}
+        assert len(starts) == 1, path.name
+
+
+def test_the_charts_sit_under_their_entry_and_his_sentence_is_whole(site):
+    page = site.pages["/"]
+    for path, data in DATA.items():
+        entry = next(a for a in page.select("article.work") if a.h3.get_text() == data["work"])
+        figures = entry.select("figure.chart")
+        assert [f.svg["aria-labelledby"].split()[0] for f in figures] == [f"chart-{c['id']}-t" for c in data["charts"]]
+    assert len(page.select("figure.chart")) == len(CHARTS), "a chart outside the entries the files name"
+    sentence = "one batch-size setting took prompt reading from about 450 to about 1,090 tokens/s with no loss in writing speed"
+    assert sentence in plain(page.get_text())
+    assert not page.select(".step")
+
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_each_chart_has_a_title_and_a_description(site, path, chart):
+    page = site.pages["/"]
+    svg = drawn(site, chart["id"]).svg
+    assert svg["role"] == "img"
+    title, description = (page.find(id=name) for name in svg["aria-labelledby"].split())
+    assert (title.name, description.name) == ("title", "desc") and title.parent is svg and description.parent is svg
+    assert plain(title.get_text()) == plain(chart["caption"])
+    for row in chart["rows"]:   # the values are in the description too, for a reader who gets the picture as one image
+        assert f"{row['label']}: {charts.shown(row['value'], chart['decimals'])}." in description.get_text()
+    for name in svg["aria-labelledby"].split():
+        assert len(page.find_all(id=name)) == 1, name
+
+
+def test_no_inline_style_or_script_in_a_chart_and_no_colour_of_its_own(site):
+    """Colour comes from the tokens in site.css through the .chart rules, so both themes work."""
+    for figure in site.pages["/"].select("figure.chart"):
+        for tag in [figure, *figure.find_all(True)]:
+            assert tag.name not in ("style", "script"), tag.name
+            for name, value in tag.attrs.items():
+                assert name != "style" and not name.startswith("on"), f"<{tag.name} {name}>"
+                assert name not in ("fill", "stroke", "color"), f"<{tag.name} {name}>"
+                assert name == "href" or "#" not in str(value), f"<{tag.name} {name}>"
+    css = (ROOT / "static" / "site.css").read_text()
+    assert css.count("/* Charts under a Work entry") == 1
+    block = re.sub(r"/\*.*?\*/", "", css[css.index("/* Charts under a Work entry"):], flags=re.S)
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b", block) == []
+    assert ".chart path{fill:var(--soft)}" in block and "fill:currentColor" in block
+    # the chart styles are one block at the end of the stylesheet, and every rule in it is a chart's
+    selectors = [s.strip() for s in re.findall(r"([^{}]+)\{", block) if not s.strip().startswith("@")]
+    assert selectors and all(s.startswith(".chart") for s in selectors), selectors
+
+
+def test_the_marks_stand_out_from_the_ground_in_both_themes():
+    """The bars are filled with --soft. A mark needs 3:1 against the ground it is drawn on."""
+    css = (ROOT / "static" / "site.css").read_text()
+    tokens = dict((name, (light, dark)) for name, light, dark in
+                  re.findall(r"--([a-z0-9-]+):light-dark\((#[0-9a-f]{6}),(#[0-9a-f]{6})\)", css))
+
+    def luminance(colour: str) -> float:
+        channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    for theme in (0, 1):
+        light, dark = sorted((luminance(tokens["k-soft"][theme]), luminance(tokens["k-paper"][theme])), reverse=True)
+        assert (light + 0.05) / (dark + 0.05) >= 3, "dark" if theme else "light"
+
+
+def test_the_numbers_table_says_what_its_sources_say(site):
+    """The table is his text and stays typed in home.yaml. Each cell is held to the run it came from."""
+    page = site.pages["/"]
+    for path, data in DATA.items():
+        entry = next(a for a in page.select("article.work") if a.h3.get_text() == data["work"])
+        columns = [th.get_text() for th in entry.select("table.figs thead th")]
+        shown = {}
+        for tr in entry.select("table.figs tbody tr"):
+            for column, td in zip(columns, tr.find_all("td")):
+                if td.get_text():
+                    shown[(plain(tr.th.get_text()), column)] = td.get_text()
+        sourced = {(cell["row"], cell["column"]): charts.shown(cell["value"], 0) for cell in data["table"]}
+        assert shown == sourced, path.name
+
+
+def test_the_home_page_with_its_charts_stays_under_150_kb(site):
+    """HTML, the stylesheet and the two font files the home page sets text in; it shows no pictures.
+    tests/test_site.py works out which fonts a page fetches; this is the plain sum for the page as it is."""
+    assert site.pages["/"].find_all("img") == []
+    files = ["index.html", "site.css", "fonts/literata-latin-wght-normal.woff2", "fonts/plex-sans.woff2"]
+    assert sum((site.dist / file).stat().st_size for file in files) < 150_000
+
+
+# ---------------------------------------------------------------- what stops the build
+
+@pytest.fixture
+def tree(tmp_path) -> Path:
+    """The real home page and its charts, and one post, in a folder a test may change."""
+    content = tmp_path / "content"
+    shutil.copytree(ROOT / "content", content, ignore=shutil.ignore_patterns("posts"))
+    (content / "posts").mkdir()
+    front = {"title": "A Post", "author": "konrad", "published": "2026-01-02T12:00:00Z", "excerpt": "About.", "tags": []}
+    (content / "posts" / "a-post.md").write_text("---\n" + yaml.safe_dump(front) + "---\n<p>Words.</p>\n")
+    return content
+
+
+def change(tree: Path, how) -> Path:
+    path = tree / "charts" / FILES[0].name
+    data = copy.deepcopy(DATA[FILES[0]])
+    how(data)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def stops(tree: Path) -> str:
+    with pytest.raises(build.BuildError) as stopped:
+        build.build(content=tree, out=tree.parent / "out")
+    return str(stopped.value)
+
+
+def test_the_copied_tree_builds_with_its_charts(tree):
+    build.build(content=tree, out=tree.parent / "out")
+    assert (tree.parent / "out" / "index.html").read_text().count('<figure class="chart">') == len(CHARTS)
+
+
+def test_a_home_page_with_no_chart_files_builds_without_charts(tree):
+    shutil.rmtree(tree / "charts")
+    build.build(content=tree, out=tree.parent / "out")
+    assert "<svg" not in (tree.parent / "out" / "index.html").read_text()
+
+
+def drop_source(data): del data["charts"][0]["rows"][0]["source"]
+def drop_line(data): del data["charts"][0]["rows"][1]["source"]["line"]
+def drop_table_source(data): del data["table"][0]["source"]
+def branch_name(data): data["commit"] = "main"
+def short_commit(data): data["commit"] = data["commit"][:7]
+def typed_number(data): data["charts"][0]["caption"] += " Three runs, 2 repeats."
+def typed_label(data): data["charts"][0]["rows"][1]["label"] += " x2"
+def unused_phrase(data): data["charts"][0]["words"].append({"say": "about 450", "path": "README.md", "line": 27})
+def unit_twice(data): data["charts"][0]["caption"] += " In tokens/s."
+def no_unit(data): data["charts"][0]["caption"] = data["charts"][0]["caption"].replace("tokens/s", "speed")
+def unknown_kind(data): data["charts"][0]["kind"] = "pie"
+def zero_value(data): data["charts"][0]["rows"][0]["value"] = 0
+def text_value(data): data["charts"][0]["rows"][0]["value"] = "445"
+def one_row(data): del data["charts"][0]["rows"][1:]
+def other_entry(data): data["work"] = "Benchmarks"
+def same_id(data): data["charts"][1]["id"] = data["charts"][0]["id"]
+def long_label(data): data["charts"][1]["rows"][3]["label"] += ", which is the highest quant that fits on this card"
+def extra_field(data): data["charts"][0]["colour"] = "red"
+
+
+@pytest.mark.parametrize("how,why", [
+    (drop_source, "row 1: a value without a source"),
+    (drop_line, "row 2: source: missing field: line"),
+    (drop_table_source, "table 1: a value without a source"),
+    (branch_name, "commit must be a full commit id"),
+    (short_commit, "commit must be a full commit id"),
+    (typed_number, "the number 2 in"),
+    (typed_label, "the number 2 in '-ub 2048 x2' is in no quoted phrase, so it has no source"),
+    (unused_phrase, "'about 450' is in no caption or label"),
+    (unit_twice, "the caption must name the unit, tokens/s, once"),
+    (no_unit, "the caption must name the unit, tokens/s, once"),
+    (unknown_kind, "kind must be one of: bars"),
+    (zero_value, "value must be a number above zero"),
+    (text_value, "value must be a number above zero"),
+    (one_row, "a chart compares at least two rows"),
+    (other_entry, "there is no Work entry called 'Benchmarks' in home.yaml"),
+    (same_id, "is already used by"),
+    (long_label, "shorten a label"),
+    (extra_field, "unknown field: colour"),
+], ids=lambda v: v.__name__ if callable(v) else None)
+def test_a_chart_file_that_breaks_a_rule_stops_the_build_and_names_the_file(tree, how, why):
+    path = change(tree, how)
+    message = stops(tree)
+    assert str(path) in message and why in message
+
+
+def test_values_are_printed_as_the_owner_prints_them():
+    assert [charts.shown(v, d) for v, d in ((444.61, 0), (1086.91, 0), (48.16, 1), (39.51, 1), (1039.83, 0))] == \
+        ["445", "1,087", "48.2", "39.5", "1,040"]
+
+
+def test_the_generator_refuses_a_recipe_the_repository_does_not_bear_out():
+    """Without the clone only the pure checks can run: a number that is part of a longer one is not that number."""
+    assert chart_data.stands_alone("445", "read 445 to 1,087 (+144%)")
+    assert chart_data.stands_alone("1,087", "read 445 to 1,087 (+144%)")
+    assert not chart_data.stands_alone("087", "read 445 to 1,087 (+144%)")
+    assert not chart_data.stands_alone("445", "read 1445 to 2,087")
+    assert not chart_data.stands_alone("48", "48.2 (Q4_K_M) to 42.1")
+    assert chart_data.micro_batch({"flags": "-ngl 99 --n-cpu-moe 33 -b 4096 -ub 2048"}) == "-ub 2048"
+    assert chart_data.micro_batch({"flags": "-ngl 99 --n-cpu-moe 33 -fa on"}) == "-ub 512"
+    assert chart_data.quant({"model": "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf"}) == "Q5_K_XL"
+    assert chart_data.quant({"model": "Qwen3.6-35B-A3B-Q8_0.gguf"}) == "Q8_0"
