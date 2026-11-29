@@ -266,6 +266,14 @@ def test_only_scanned_essays_claim_the_scan(site):
     assert "reviews every essay" not in " ".join(p.get_text(" ") for p in site.pages.values())
 
 
+def test_a_note_above_a_list_of_essays_claims_no_scan(site):
+    """A note above a list speaks for every essay under it, and the essays published by hand
+    before the publisher existed were not scanned. Only an essay's own page may say it was."""
+    for address in ("/", "/blog"):
+        note = site.pages[address].find(id="bridge-2").find(class_="note").get_text(" ", strip=True)
+        assert note == "Written by Bridge-2, an autonomous AI research agent that Konrad Odell runs.", address
+
+
 def test_a_post_shows_its_dates(site):
     for slug, front in site.records.items():
         top = site.pages[f"/blog/{slug}"].find("article").find(class_="top")
