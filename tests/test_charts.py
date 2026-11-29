@@ -195,7 +195,7 @@ def test_the_charts_sit_under_their_entry_and_his_sentence_is_whole(site):
     for path, data in DATA.items():
         entry = next(a for a in page.select("article.work") if a.h3.get_text() == data["work"])
         figures = entry.select("figure.chart")
-        assert [f.svg["aria-labelledby"].split()[0] for f in figures] == [f"chart-{c['id']}-t" for c in data["charts"]]
+        assert [f.svg.title["id"] for f in figures] == [f"chart-{c['id']}-t" for c in data["charts"]]
     assert len(page.select("figure.chart")) == len(CHARTS), "a chart outside the entries the files name"
     sentence = "one batch-size setting took prompt reading from about 450 to about 1,090 tokens/s with no loss in writing speed"
     assert sentence in plain(page.get_text())
@@ -207,12 +207,16 @@ def test_each_chart_has_a_title_and_a_description(site, path, chart):
     page = site.pages["/"]
     svg = drawn(site, chart["id"]).svg
     assert svg["role"] == "img"
-    title, description = (page.find(id=name) for name in svg["aria-labelledby"].split())
-    assert (title.name, description.name) == ("title", "desc") and title.parent is svg and description.parent is svg
+    title, description = svg.find("title", recursive=False), svg.find("desc", recursive=False)
     assert plain(title.get_text()) == plain(chart["caption"])
     for row in chart["rows"]:   # the values are in the description too, for a reader who gets the picture as one image
         assert f"{row['label']}: {charts.shown(row['value'], chart['decimals'])}." in description.get_text()
-    for name in svg["aria-labelledby"].split():
+    # The picture is named by its values. The figure's caption is read just before it, so a name
+    # that repeated the caption would be heard twice.
+    assert svg["aria-labelledby"] == description["id"]
+    assert plain(chart["caption"]) not in plain(description.get_text())
+    assert svg.find_parent("figure").figcaption is not None
+    for name in (title["id"], description["id"]):
         assert len(page.find_all(id=name)) == 1, name
 
 

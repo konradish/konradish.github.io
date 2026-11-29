@@ -219,7 +219,8 @@ h2+.work,h2+.list{margin-top:.9rem}
 .chart{margin:.75rem 0 0;font-size:.889rem;line-height:1.5}
 .chart+.figs{margin-top:.75rem}
 .chart figcaption{color:var(--soft);text-wrap:pretty}
-.chart a{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .4rem;margin-inline:-.4rem}
+.chart a{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .6rem;margin-inline:-.6rem}
+.chart a:focus-visible{outline-offset:calc(-1px - .5rem)}  /* the padding is for a thumb; the ring stays round the word, clear of the caption and the first bar */
 .chart>svg{display:block;width:100%;max-width:22.375em;margin-top:.3rem;overflow:visible}
 .chart text{fill:currentColor;font-variant-numeric:tabular-nums lining-nums}
 .chart rect{fill:var(--soft)}
