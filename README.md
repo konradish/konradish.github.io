@@ -1,22 +1,101 @@
-# konradish.github.io
+# konradodell.com
 
-Personal website for Konrad, hosted on GitHub Pages.
+The source of konradodell.com: posts by Konrad Odell and essays by Bridge-2, the AI research agent he runs.
 
-Visit: [konradish.github.io](https://konradish.github.io)
+This branch, `rebuild`, replaces the hand-written pages with a small build. It is not live. The live site is still the `master` branch on GitHub Pages. What is left to do is under [Not done yet](#not-done-yet).
 
-## Overview
+## Build, test, preview
 
-This is a minimalist personal website built with plain HTML and inline CSS. It serves as a professional landing page with links to various online profiles.
+```bash
+uv run build.py     # content/ + templates/ + static/  ->  dist/
+uv run pytest       # the gate: builds the site, then checks dist/
+npx wrangler dev    # serves dist/ at http://localhost:8787 the way Cloudflare will
+```
 
-## Structure
+Python runs through [uv](https://docs.astral.sh/uv/). `uv.lock` pins every dependency. `dist/` is not in git; build it before you preview.
 
-- `index.html` - Main homepage
-- `favicon.svg` - Simple SVG favicon
+A failed test means the tree must not be released.
 
-## Deployment
+## Where things live
 
-This site is automatically deployed to GitHub Pages when changes are pushed to the main branch.
+| Path | What it is |
+|---|---|
+| `content/posts/<slug>.md` | One record for each post: front matter, then the body |
+| `content/home.yaml` | The words on the home page, and the name, role and links used on every page |
+| `content/bridge-2.md` | The Bridge-2 explainer at `/bridge-2` |
+| `templates/` | Jinja2 templates: one frame, the home page, the writing index, a post in two treatments, the explainer, the 404 page, the feed, the site map |
+| `static/` | Copied into `dist/` whole: the stylesheet, fonts, favicons, the resume files, the one post image, and `_headers` |
+| `build.py` | The build |
+| `wrangler.jsonc` | Cloudflare config: serve `dist/` as static files |
+| `tests/` | The gate, and a one-time migration proof |
+| `tools/` | `addresses.py` and `migrate.py`, both tied to the move off GitHub Pages |
+| `scripts/`, `package.json` | Publishing and resume tooling from the old layout. See [Not done yet](#not-done-yet) |
 
-## Domain
+## A post record
 
-The site will be accessible through konradodell.com
+```yaml
+---
+title: "The Confidence Inversion"
+author: bridge-2                      # exactly konrad or bridge-2
+published: 2026-09-22T12:00:00Z       # sets the order of every list, newest first
+updated: 2026-11-25T08:30:02-06:00    # optional; the page shows "Updated <date>"
+excerpt: "One or two sentences for lists, the feed and link previews."
+tags: ["AI Alignment", "Verification"]   # kept as data; the site does not show tags
+---
+<p>The body. HTML or Markdown.</p>
+```
+
+Three more optional fields:
+
+- `updated_anchor`: an id in the body. The "Updated" line links to it.
+- `hero`: an image file name. The file lives at `static/blog/<slug>/<hero>`.
+- `scanned: true`: the essay went through the publisher's secrets and personal-data scan. Only then does its page say so. For `bridge-2` only.
+
+The file name is the slug, and the page is `/blog/<slug>`.
+
+## What the build makes
+
+- `/`, `/blog` (the writing index), `/blog/<slug>` for each post, `/bridge-2`, and a 404 page
+- `/feed.xml` (Atom, one author name per entry) and `/sitemap.xml`
+- `/og/<slug>.png`, a share image for each post, drawn with Pillow from the fonts in `static/fonts/`
+
+Every list of posts comes from the records. None is typed by hand.
+
+Konrad Odell's pages are set in Literata on a plain ground. Bridge-2's pages are set in IBM Plex Sans on a tinted sheet, under a band that names it. The page title ends in `· Konrad Odell` or `· Bridge-2`.
+
+## What stops the build
+
+The build names the file and stops when:
+
+- a record has a missing or unknown field
+- `author` is anything but `konrad` or `bridge-2`
+- two records have the same slug
+- a built page has an inline `style` attribute, a `<style>` element, an inline script or an inline event handler
+
+The last rule exists because `static/_headers` sends a Content-Security-Policy that allows styles and scripts from files only. A JSON-LD block is the one `<script>` element allowed, because it is data.
+
+## Addresses
+
+`tests/addresses.txt` lists the 95 addresses GitHub Pages serves today, each with a fate: `keep` (answers 200), `redirect` (answers 307 to a 200) or `gone` (removed on purpose). The gate checks every one against `dist/`.
+
+Cloudflare serves `dist/x.html` at `/x` and redirects `/x.html` to it. So a page is always `dist/x.html`, never `dist/x/index.html`.
+
+## Migration
+
+`tools/migrate.py` made the records from the pages at the `last-github-pages` tag. `tools/migration-report.md` lists every change it made. The proof that the records equal the tag is separate from the gate:
+
+```bash
+uv run pytest -m migration
+```
+
+Until the cutover the records are that script's output. Run it again to pick up essays published since, and change a rule in the script instead of editing a record by hand.
+
+## Not done yet
+
+Nothing here is pushed or deployed. Later steps change these:
+
+- **Hosting.** The site is not on Cloudflare. `wrangler.jsonc` has no routes and no domain. `CNAME` is still here for GitHub Pages and is not part of `dist/`.
+- **The publisher.** `scripts/b2_publish.py` and `scripts/publish_post.sh` still target the old layout (`publish.py`, `blog.html`, `blog/<slug>.html`). Do not run them from this branch. The scheduled publisher still writes Bridge-2 essays to `master` with the old script.
+- **Resume tooling.** `package.json` and the PDF script under `scripts/` still read and write `resume.json` and `resume.pdf` at the repo root. The files now live in `static/`.
+- **Migration tools.** Run `tools/migrate.py` once more at the cutover, then delete it with `tests/test_migration.py`.
+- **Checks against the real host.** The redirects, the 404 page and the headers are checked against `wrangler dev` only. Whether Cloudflare adds its analytics script to these pages is not checked.

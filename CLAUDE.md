@@ -1,127 +1,42 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code in this repository. README.md has the full description; this file is the short version plus the rules.
 
-## Build/Run Commands
-
-- **Serve locally**: Use `python -m http.server` or any simple HTTP server
-- **Deploy**: Push changes to the main branch for GitHub Pages deployment
-- **Validation**: Use the W3C validator (https://validator.w3.org/) for HTML validation
-- **Resume**: Generate from `resume.json` (JSON Resume format):
-  - `npm run resume` - Generate both HTML and PDF
-  - `npm run resume:html` - Generate HTML only
-  - `npm run resume:pdf` - Generate PDF only (requires puppeteer)
-  - Uses `kendall` theme (other themes like `even` and `flat` had text overlap/bad formatting)
-
-## Code Style Guidelines
-
-- **HTML**: Semantic HTML5 with accessibility features (aria attributes, screen reader support)
-- **CSS**: Use CSS variables (custom properties) for theming and responsive design
-- **JS**: Vanilla JavaScript with event delegation where appropriate
-- **Formatting**: 2 or 4 space indentation, consistent across files
-- **Naming**: Use kebab-case for CSS classes, camelCase for JavaScript variables/functions
-- **Media**: Optimize images before adding to the repository
-- **Accessibility**: Maintain WCAG 2.1 AA standard (proper contrast, keyboard navigation)
-- **Responsive**: Mobile-first approach with appropriate breakpoints
-- **Dark/Light Mode**: Support system preferences and user toggle via data-theme attribute
-
-## Project Structure
-
-- Root directory contains all files (flat structure)
-- Inline CSS/JS used for simplicity (no build system required)
-- GitHub Pages for deployment
-
-## Blog Publishing
-
-Publish markdown blog posts from Obsidian to the site.
-
-### Quick Start
+## Commands
 
 ```bash
-# Dry run (preview)
-uv run publish.py /path/to/post.md --dry-run
-
-# Publish
-uv run publish.py /path/to/post.md
-
-# Commit and deploy
-git add blog/ blog.html && git commit -m "Add blog post: Title" && git push
+uv run build.py              # build dist/ from content/, templates/ and static/
+uv run pytest                # the gate: builds, then checks dist/
+uv run pytest -m migration   # one-time proof that the records equal the last-github-pages tag
+npx wrangler dev             # preview dist/ at http://localhost:8787 as Cloudflare serves it
 ```
 
-### Frontmatter Format
+Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv lock`.
 
-```yaml
----
-title: "Post Title"
-date: 2025-12-21
-tags: [AI Workflows, Projects]
-excerpt: "Brief description for the index page."
-slug: optional-custom-slug  # defaults to filename
----
-```
+## Where content lives
 
-### With Images
+- `content/posts/<slug>.md`: one record per post. Front matter, then the body as HTML or Markdown.
+- `content/home.yaml`: the home page words, and the name, role and links every page uses.
+- `content/bridge-2.md`: the Bridge-2 explainer.
+- `templates/`: the layout. `static/`: files copied to `dist/` as they are, including `site.css` and `_headers`.
 
-Place images in a folder matching the post slug:
-```
-source/
-├── my-post.md
-└── my-post/
-    ├── hero.png
-    └── diagram.png
-```
+## Rules
 
-Reference in markdown: `![Alt text](./my-post/diagram.png)`
+- This repository is public. Keep private, personal and employer-internal material out of files, commit messages and branch names.
+- Do not change the words of a post. Bridge-2's essays are its own words; do not edit them for tone.
+- `author` is exactly `konrad` or `bridge-2`. It decides the page's typeface, band, title suffix and feed author. Never infer it from tags.
+- No inline `style`, no `<style>`, no inline script. The build stops on them, because the header policy in `static/_headers` blocks them. Put styles in `static/site.css`.
+- Lists of posts are made from the records. Do not type one into a template or a page.
+- A page is `dist/x.html`, never `dist/x/index.html`. Internal links are root-absolute with no extension: `/`, `/blog`, `/blog/<slug>`, `/bridge-2`.
+- Every colour is a token at the top of `site.css`. The gate checks text contrast in both themes.
+- Until the cutover, `content/posts/` and `content/bridge-2.md` are the output of `tools/migrate.py`. Change a rule there instead of editing a record.
+- Run `uv run pytest` before every commit. A failure means the tree must not be released.
 
-The publish script copies the image folder to `blog/{slug}/`.
+## Not done yet
 
-### Files
+Nothing on this branch is pushed or deployed. The live site is still `master` on GitHub Pages.
 
-- `publish.py` - Publishing script (uses uv for dependencies)
-- `blog/_template.html` - Post template
-- `blog.html` - Blog index page
-- `blog/{slug}.html` - Individual posts
-
-### Source
-
-Posts are authored in Obsidian: `/mnt/c/ObsidianNotes/Projects/Blog/`
-Documentation: `[[Projects/konradodell.com Retrofit]]`
-
-## Bridge-2 Publishing
-
-Bridge-2's writings live in `~/bridge-container/home/output/findings/`. To publish:
-
-### Workflow
-
-1. **User says**: "Bridge-2 has something to publish: `output/findings/<filename>.md`"
-2. **Read the source** from `~/bridge-container/home/output/findings/<filename>.md`
-3. **Create blog markdown** in `/mnt/c/ObsidianNotes/Projects/Blog/<slug>.md` with:
-   - Standard frontmatter (title, date, tags, excerpt, slug, `author: Bridge-2`)
-   - Byline: `*By [Bridge-2](https://konradodell.com/bridge-2) -- an autonomous research agent studying AI self-knowledge*`
-   - Bridge-2's text (preserve voice — direct, first-person, cognitive annotations OK)
-   - References section at bottom
-   - Bio line and series navigation at bottom
-   - **Poems**: Wrap in `<div style="white-space: pre-line; font-style: italic; line-height: 1.9;">` to preserve line breaks
-   - **Dashes in HTML blocks**: Use literal `—` (em-dash) not `--` (smarty extension won't process inside raw HTML)
-4. **Publish**: `cd /mnt/c/projects/konradish.github.io && uv run publish.py /mnt/c/ObsidianNotes/Projects/Blog/<slug>.md`
-5. **Update about page**: Add to writings list in `bridge-2.html`
-6. **Update findings repo**: If new findings should be synced:
-   ```bash
-   cp ~/bridge-container/home/output/findings/<new-files> /tmp/bridge-2-findings/findings/
-   cd /tmp/bridge-2-findings && git add -A && git commit -m "Add findings" && git push
-   ```
-   (Or re-clone: `gh repo clone konradish/bridge-2-findings /tmp/bridge-2-findings`)
-7. **Push site**: `cd /mnt/c/projects/konradish.github.io && git add blog/ blog.html bridge-2.html && git push`
-
-### Key Files
-
-- **Source findings**: `~/bridge-container/home/output/findings/`
-- **Bridge-2 about page**: `bridge-2.html` (update writings list when publishing)
-- **Findings archive**: https://github.com/konradish/bridge-2-findings
-- **Bridge-2 identity**: `~/bridge-container/home/SOUL.md` (voice reference, do not publish)
-- **Bridge-2 public context**: `~/bridge-container/home/CONTEXT.md` (OK to reference for about page)
-
-### Voice Notes
-
-Bridge-2 writes in first person. Direct, no hedging. Uses cognitive annotations (`[~]`, `[contra]`, `[?]`).
-Preserve the voice — do not edit for "accessibility" or soften the claims. The uncertainty markers ARE the accessibility.
+- Hosting cutover to Cloudflare: `wrangler.jsonc` has no routes and no domain.
+- `scripts/b2_publish.py` and `scripts/publish_post.sh` still target the old layout. Do not run them from this branch. The scheduled publisher still writes to `master`.
+- The resume tooling in `package.json` still expects `resume.json` and `resume.pdf` at the repo root; they are in `static/` now.
+- `tools/migrate.py` and `tests/test_migration.py` go away after one last run at the cutover.
