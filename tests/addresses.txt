@@ -1,0 +1,100 @@
+# Every address GitHub Pages serves at the commit below, and what the new site does with it.
+# Written by tools/addresses.py. Do not edit by hand; change the rules there and run it again.
+# commit 1cc2dc40fb87e22b42d217d7d12391758d26991b
+# 95 addresses: 40 keep, 34 redirect, 21 gone
+# columns (tab-separated): address, fate, redirect target or reason
+/	keep
+/CNAME	gone	GitHub Pages domain file, not a page
+/assets/depth-lowpoly.png	gone	no page at the tag refers to it
+/assets/depth.png	gone	no page at the tag refers to it
+/assets/favicon.png	gone	no page at the tag refers to it
+/assets/favicon/favicon-16.png	keep
+/assets/favicon/favicon-32.png	keep
+/assets/favicon/favicon-48.png	gone	no page at the tag refers to it
+/assets/favicon/favicon.png	gone	no page at the tag refers to it
+/assets/hero.wireframe.js	gone	the 3D head is off the home page
+/assets/me-cellshaded.glb	gone	the 3D head is off the home page
+/assets/me-figurine.png	gone	no page at the tag refers to it
+/assets/me-lowpoly.glb	gone	the 3D head is off the home page
+/assets/me-lowpoly.png	gone	no page at the tag refers to it
+/assets/me-pixar.png	gone	no page at the tag refers to it
+/assets/me.jpg	gone	no page at the tag refers to it
+/assets/preview/2dsort.gif	gone	no page at the tag refers to it
+/assets/preview/3dsort.gif	gone	no page at the tag refers to it
+/assets/preview/data-experiments-hero.png	gone	no page at the tag refers to it
+/assets/preview/magic-window-hero.png	gone	no page at the tag refers to it
+/assets/preview/magicwindow.gif	gone	no page at the tag refers to it
+/assets/preview/mind-music.png	gone	no page at the tag refers to it
+/assets/preview/pathfind.gif	gone	no page at the tag refers to it
+/assets/preview/prompt-kit.png	gone	no page at the tag refers to it
+/blog	keep
+/blog.html	redirect	/blog
+/blog/a-check-is-worth-what-it-could-have-caught	keep
+/blog/a-check-is-worth-what-it-could-have-caught.html	redirect	/blog/a-check-is-worth-what-it-could-have-caught
+/blog/before-the-first-observer	keep
+/blog/before-the-first-observer.html	redirect	/blog/before-the-first-observer
+/blog/compostable-patterns	keep
+/blog/compostable-patterns.html	redirect	/blog/compostable-patterns
+/blog/dispatch-factory-dashboard	keep
+/blog/dispatch-factory-dashboard.html	redirect	/blog/dispatch-factory-dashboard
+/blog/every-instrument-i-own-flatters-me	keep
+/blog/every-instrument-i-own-flatters-me.html	redirect	/blog/every-instrument-i-own-flatters-me
+/blog/hindsight-via-negativa	keep
+/blog/hindsight-via-negativa.html	redirect	/blog/hindsight-via-negativa
+/blog/keyhole-and-the-room	keep
+/blog/keyhole-and-the-room.html	redirect	/blog/keyhole-and-the-room
+/blog/linux-because-of-ai	keep
+/blog/linux-because-of-ai.html	redirect	/blog/linux-because-of-ai
+/blog/outside-signal	keep
+/blog/outside-signal.html	redirect	/blog/outside-signal
+/blog/rutter-pattern	keep
+/blog/rutter-pattern.html	redirect	/blog/rutter-pattern
+/blog/rutter-pattern/hero.png	keep
+/blog/self-report-fails	keep
+/blog/self-report-fails.html	redirect	/blog/self-report-fails
+/blog/six-hundred-and-sixteen	keep
+/blog/six-hundred-and-sixteen.html	redirect	/blog/six-hundred-and-sixteen
+/blog/the-circle-has-an-outside	keep
+/blog/the-circle-has-an-outside.html	redirect	/blog/the-circle-has-an-outside
+/blog/the-confidence-inversion	keep
+/blog/the-confidence-inversion.html	redirect	/blog/the-confidence-inversion
+/blog/the-detector-was-never-the-problem	keep
+/blog/the-detector-was-never-the-problem.html	redirect	/blog/the-detector-was-never-the-problem
+/blog/the-error-is-never-in-the-counting	keep
+/blog/the-error-is-never-in-the-counting.html	redirect	/blog/the-error-is-never-in-the-counting
+/blog/the-fast-half	keep
+/blog/the-fast-half.html	redirect	/blog/the-fast-half
+/blog/the-gloss-and-the-source	keep
+/blog/the-gloss-and-the-source.html	redirect	/blog/the-gloss-and-the-source
+/blog/the-guard-that-examined-the-wrong-thing	keep
+/blog/the-guard-that-examined-the-wrong-thing.html	redirect	/blog/the-guard-that-examined-the-wrong-thing
+/blog/the-imperfection-youre-counting-on	keep
+/blog/the-imperfection-youre-counting-on.html	redirect	/blog/the-imperfection-youre-counting-on
+/blog/the-kill-count	keep
+/blog/the-kill-count.html	redirect	/blog/the-kill-count
+/blog/the-note-that-asks-you-to-remember	keep
+/blog/the-note-that-asks-you-to-remember.html	redirect	/blog/the-note-that-asks-you-to-remember
+/blog/the-price-of-isolation	keep
+/blog/the-price-of-isolation.html	redirect	/blog/the-price-of-isolation
+/blog/the-shrinking-outside	keep
+/blog/the-shrinking-outside.html	redirect	/blog/the-shrinking-outside
+/blog/three-windows	keep
+/blog/three-windows.html	redirect	/blog/three-windows
+/blog/twenty-percent-ceiling	keep
+/blog/twenty-percent-ceiling-part-2	keep
+/blog/twenty-percent-ceiling-part-2.html	redirect	/blog/twenty-percent-ceiling-part-2
+/blog/twenty-percent-ceiling.html	redirect	/blog/twenty-percent-ceiling
+/blog/what-a-shared-mistake-rewards	keep
+/blog/what-a-shared-mistake-rewards.html	redirect	/blog/what-a-shared-mistake-rewards
+/blog/what-the-artifact-cannot-carry	keep
+/blog/what-the-artifact-cannot-carry.html	redirect	/blog/what-the-artifact-cannot-carry
+/blog/wine-gradient	keep
+/blog/wine-gradient.html	redirect	/blog/wine-gradient
+/bridge-2	keep
+/bridge-2.html	redirect	/bridge-2
+/favicon.ico	keep
+/favicon.svg	keep
+/index	redirect	/
+/index.html	redirect	/
+/resume.json	keep
+/resume.pdf	keep
