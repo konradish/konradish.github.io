@@ -26,4 +26,4 @@ npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787
 
 ## Not done yet
 
-Nothing on this branch is pushed or deployed; the live site is still `master` on GitHub Pages. The publishing doors under `scripts/` are written for this tree and proven in scratch folders only; they must not be run for real before the cutover. The hosting cutover, the scheduled publisher and the resume tooling all change in later steps. README.md has the list and `docs/cutover.md` the steps.
+Nothing on this branch is live; the live site is still `master` on GitHub Pages. The build and the gate are on GitHub as the branch `rebuild`; the publishing doors are not pushed. The publishing doors under `scripts/` are written for this tree and proven in scratch folders only; they must not be run for real before the cutover. The hosting cutover, the scheduled publisher and the resume tooling all change in later steps. README.md has the list and `docs/cutover.md` the steps.

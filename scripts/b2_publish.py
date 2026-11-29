@@ -31,16 +31,23 @@ and publishes its own copy of the image folder, taken once.
 Fail closed: any scanner hit, any parse error, any build stop the essay causes -> rejected,
 nothing pushed. When the site itself is broken, or git or the network fails, the essay is not
 at fault: it stays in the inbox (PARKED), Konrad is told once, and the next run tries again.
+Before a push the essay is written into the state file beside the deny list. A run that stops
+after the push (a kill, a restart, the wait running out) is finished by the next run, which
+finds the essay on master, waits for its page and announces it once.
 The deny list lives OUTSIDE every git repo on purpose (it is itself PII):
     ~/.config/site-publish/deny-terms.txt   (one term per line, # comments)
 
 Usage:
     uv run scripts/b2_publish.py            # process the inbox
-    uv run scripts/b2_publish.py --dry-run  # everything but commit, push, wait and announce; leaves no trace
+    uv run scripts/b2_publish.py --dry-run  # everything but commit, push, wait and announce
     uv run scripts/b2_publish.py --selftest # every rule, on made-up essays in scratch folders
+
+A dry run moves nothing, writes no state and says nothing in the chat. It does bring the
+publisher's own clone to origin/master (making it on a first run), as every run does.
 
 Every folder, the remote, the site address, the chat hook and the deny list can be pointed
 elsewhere with SITE_PUBLISH_* environment variables: see Folders.real and release.Settings.real.
+A name that is absent leaves the real value in place; a name that nothing reads stops the run.
 """
 from __future__ import annotations
 

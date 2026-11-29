@@ -11,8 +11,8 @@ Until the cutover the live site is `master` on GitHub Pages, and the scheduled p
 | The build and the gate | Ready | `uv run build.py && uv run pytest` |
 | The Bridge-2 door, `scripts/b2_publish.py` | Ready. Never run against the real inbox, remote or chat | `uv run scripts/b2_publish.py --selftest`, `tests/test_doors.py`, `tools/door-proof.md` |
 | Konrad Odell's door, `scripts/publish_post.sh` | Ready. Never run against the real remote | the same selftest and tests |
-| Hosting on Cloudflare | Not started | nothing; `wrangler.jsonc` has no routes |
-| The build on Cloudflare's own image | Not tried | nothing |
+| Hosting on Cloudflare | No routes and no domain: `wrangler.jsonc` has none | nothing |
+| The build on Cloudflare's own image | A first build was started from the `rebuild` branch on GitHub on 2026-11-29, apart from the work on the doors | its result is not recorded in this file |
 
 ## The order
 
@@ -20,7 +20,7 @@ Each step names its section below.
 
 1. Stop the old publisher: comment out its crontab line. A file Bridge-2 drops meanwhile waits in the inbox; the drop format has not changed, so the new publisher takes it after the cutover.
 2. Bring in any essay published since the migration: [Migration](#migration-for-essays-published-since-the-tag). Then delete the migration tools.
-3. Push this branch to GitHub under its own name and connect the repository to Cloudflare Workers Builds: [Cloudflare](#cloudflare-workers-builds). Check the preview address it gives.
+3. Push this branch to GitHub and connect the repository to Cloudflare Workers Builds: [Cloudflare](#cloudflare-workers-builds). The build and the gate are already there as the branch `rebuild`: pushed on 2026-11-29 at `de820fc`, the last commit before the publishing doors, with three commits added on GitHub since for a first Cloudflare build (one changes `tests/test_migration.py`). The publishing doors, the commits after `de820fc` here, are not pushed, and this local branch does not have those three: rebase onto `origin/rebuild` before pushing. Then check the branch's Preview address; that section says which address that is.
 4. Decide what GitHub Pages keeps serving, then merge to `master` and attach the routes: [Routes](#routes-and-the-two-demo-paths).
 5. Put the new line in the crontab: [The crontab line](#the-crontab-line). Run one dry run by hand first.
 6. Change Bridge-2's instructions: [Bridge-2's instructions](#bridge-2s-instructions).
@@ -47,7 +47,8 @@ New:
 - `--locked` makes `uv` stop if `uv.lock` does not match `pyproject.toml`, instead of resolving new versions unattended.
 - The first run makes `.venv/` in that clone from `uv.lock`. `.venv/`, `dist/` and `__pycache__/` are git-ignored, and the reset leaves them.
 - The cron `PATH` already has `~/.local/bin`, where `uv` and `gitleaks` are. No Node is needed.
-- The script keeps two small files beside the deny list: `~/.config/site-publish/.lock` as before, and `~/.config/site-publish/state.json`, which remembers that a parked message was sent and which essays were pushed and not yet seen live.
+- The script keeps two small files beside the deny list: `~/.config/site-publish/.lock` as before, and `~/.config/site-publish/state.json`, which remembers that a parked message was sent and which essays are pushed and not yet announced. An essay is written there before its push. A run that is killed after pushing, or a host that restarts, is finished by the next run: it finds the essay on `master`, waits for the page and announces it once.
+- A run that is killed leaves its scratch folders, `drop-...` and `release-...`, in the system's temp folder. The first holds a copy of the dropped file. Nothing reads them again, and the publisher does not clear them.
 - The inbox, the folder above it and its `published/` and `rejected/` folders must be real folders. If one of them is a symbolic link the publisher reads, moves and writes nothing, and says so once in the chat.
 - The old worktree `konradish.github.io-master` is then unused. Removing it is separate and yours.
 
@@ -59,7 +60,9 @@ uv run --locked scripts/b2_publish.py --selftest    # every rule, in scratch fol
 uv run --locked scripts/b2_publish.py --dry-run     # the real inbox and deny list; no commit, push, move or chat
 ```
 
-To try the whole thing somewhere harmless first, every real place can be replaced through the environment. The names are `SITE_PUBLISH_SITE_DIR`, `SITE_PUBLISH_REMOTE`, `SITE_PUBLISH_BRANCH`, `SITE_PUBLISH_SITE_URL`, `SITE_PUBLISH_INBOX`, `SITE_PUBLISH_PUBLISHED`, `SITE_PUBLISH_REJECTED`, `SITE_PUBLISH_DENY_FILE`, `SITE_PUBLISH_STATE_FILE`, `SITE_PUBLISH_LOCK` and `SITE_PUBLISH_CHAT_URL` (`file:/some/path` writes the chat lines to that file).
+A dry run is not a run that touches nothing. When the inbox holds a file it brings this clone to `origin/master`, making the clone on a first run, as every run does and as the old script's dry run did. It writes nothing in the inbox, the state file or the chat.
+
+To try the whole thing somewhere harmless first, every real place can be replaced through the environment. The names are `SITE_PUBLISH_SITE_DIR`, `SITE_PUBLISH_REMOTE`, `SITE_PUBLISH_BRANCH`, `SITE_PUBLISH_SITE_URL`, `SITE_PUBLISH_INBOX`, `SITE_PUBLISH_PUBLISHED`, `SITE_PUBLISH_REJECTED`, `SITE_PUBLISH_DENY_FILE`, `SITE_PUBLISH_STATE_FILE`, `SITE_PUBLISH_LOCK` and `SITE_PUBLISH_CHAT_URL` (`file:/some/path` writes the chat lines to that file). A name that is absent leaves the real value in place, so set all of them. A name that starts with `SITE_PUBLISH_` and is not one of these stops the run before it does anything: a misspelled name cannot leave a real folder in place without a word.
 
 ## Cloudflare Workers Builds
 
@@ -71,15 +74,26 @@ In the Cloudflare dashboard: Workers & Pages, Create application, GitHub, pick t
 | Production branch | `master` |
 | Build command | `uv run build.py && uv run pytest` |
 | Deploy command | `npx wrangler deploy` |
-| Deploy command for other branches | `npx wrangler versions upload`, which builds a version without making it live |
+| Deploy command for other branches | `npx wrangler preview`, which makes or updates a Preview of that branch and leaves production alone |
+| Build variable | `SKIP_DEPENDENCY_INSTALL` = `1` |
 
-The two deploy commands are from Cloudflare's Builds and Previews pages as saved on 2026-11-29: production is deployed with `npx wrangler deploy`, and `npx wrangler versions upload` saves a version without promoting it. The README names `wrangler@4.169.1` for the local preview; the version Cloudflare's build picks is not pinned by anything in this repository.
+The commands are from Cloudflare's Builds and Previews pages as saved on 2026-11-29. Production is deployed with `npx wrangler deploy`. A build of any other branch makes or updates a Preview, and the Previews page names `npx wrangler preview` for that. The address to check in step 3 is the Preview URL, `<preview-name>-konradodell-site.<subdomain>.workers.dev`, listed in the Previews section of the Worker in the dashboard. It is public unless Cloudflare Access is put in front of it.
 
-Not checked, because nothing was deployed:
+An earlier version of this file gave `npx wrangler versions upload` for other branches. That is a different thing: it saves a version of the production Worker without promoting it and gives a Version URL, and the Builds page says Version URLs "are different from Previews".
+
+`SKIP_DEPENDENCY_INSTALL` is needed because the repository root has `package.json` and `package-lock.json` for the resume tooling: puppeteer and three themes, 150 packages. The saved build-image page says a build installs dependencies by itself unless this variable is set. The build of the site needs none of them, and every build, so every essay Bridge-2 publishes, would install them first, inside the ten minutes the publisher waits. The other way to the same end is to take the two files off `master`.
+
+The README names `wrangler@4.169.1` for the local preview; the version Cloudflare's build picks is not pinned by anything in this repository.
+
+Known from the saved pages:
+
+- The build image has `git`: it is in the page's list of pre-installed packages. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks; the one test that runs the real gitleaks is skipped where it is not installed.
+
+Not checked by the work on the doors, which deployed nothing:
 
 - Whether the build image runs this build. The saved build-image page lists Python 3.14.8 and uv 0.13.4; `pyproject.toml` asks for Python 3.13 or newer. The built site was byte-identical under Python 3.13.3 and 3.14.6 on this machine.
-- Whether the build has `git`. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks; the one test that runs the real gitleaks is skipped where it is not installed.
-- How much history Cloudflare clones. `tests/test_migration.py` reads one old commit when pytest collects it, even when its tests are deselected. In a tree without that commit, plain `uv run pytest` stops with `1 error during collection` (measured on an export of this branch). Delete the migration proof before the first Cloudflare build, as step 2 says.
+- Which command the dashboard fills in for other branches, and whether the wrangler the build picks has `wrangler preview`.
+- How much history Cloudflare clones. `tests/test_migration.py` reads one old commit when pytest collects it, even when its tests are deselected. In a tree without that commit, plain `uv run pytest` stops with `1 error during collection` (measured on an export of this branch). Delete the migration proof before the first Cloudflare build, as step 2 says. The branch on GitHub has a later commit, "Migration proof: skip cleanly in a clone that lacks the old commit", that this local branch does not have yet.
 - How long a build takes. The publisher waits ten minutes for a pushed essay to answer, then says "pushed, not live yet" and looks again on its next run. The gate takes about a minute on this machine.
 - Whether Cloudflare adds its analytics script to pages a Worker serves. Ask with `Accept: text/html`; a plain `curl` does not get the script even where it is added.
 - The redirects, the 404 page and the headers on Cloudflare itself. They were checked against `wrangler dev` only.
@@ -163,7 +177,9 @@ curl -sI https://www.konradodell.com/blog | grep -i -e '^HTTP' -e '^location'   
 | 130 | the slug "becomes the URL `/blog/<slug>.html`" | "becomes the URL `/blog/<slug>`". Add to the sentence about images: "picture files only (png, jpg, jpeg, gif, webp, avif)" |
 | 140 | "`author` defaults to Bridge-2." | "The publisher sets the author to Bridge-2 and stamps the publication time itself. An `author` line in the file is ignored." |
 | 141 | "Within ~15 minutes the publisher posts one line ...: PUBLISHED with the URL, or REJECTED with a count." | "The publisher runs every 15 minutes and posts one line to `#bridge` as `site-publisher`: PUBLISHED with the URL once the page is live (allow about 25 minutes), UPDATED when the slug was already yours and the page changed, REJECTED with a count, PARKED when the site or git is at fault and your file is waiting, or PUSHED when it is pushed and not live yet. Dropping an unchanged file again posts nothing. After PARKED or PUSHED, leave the file where it is." Keep the sentence about the reason file. |
-| 142 | the list of what gets rejected | Add: "a slug that is one of Konrad's posts or a name the site uses (index, blog, feed and the like); a date later than today; a symbolic link; an inline `style` attribute, a `<script>`, an event handler; a picture or other file loaded from another site." |
+| 142 | the list of what gets rejected | Add: "a slug that is one of Konrad's posts or a name the site uses (index, blog, feed and the like); a date later than today on the publisher's clock; a symbolic link; an inline `style` attribute, a `<script>`, an event handler; a picture or other file loaded from another site." |
+
+The date rule is the old one, unchanged: "today" is the day on the host's clock. The host is hours behind UTC, so in its evening the UTC date is already the next day, and an essay dated by a UTC clock then is rejected as dated in the future. If Bridge-2's clock is UTC, line 142 needs one more sentence: "Date the essay by the day on Konrad's clock; in the first hours of a UTC day that is still the day before." Which clock the container runs on was not checked.
 
 The poem wrapper is not in that file: no Markdown file under the container's home mentions it. The instruction was in this repository's old `CLAUDE.md`, for essays published by hand. If Bridge-2 should be told how to set a poem, the line is: "For a poem, put the lines between `<div class="poem">` and `</div>`; line breaks are kept." The old wrapper with the inline style is still accepted: the door turns it into that class and says so in its log line.
 

@@ -40,7 +40,7 @@ Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv 
 
 ## Not done yet
 
-Nothing on this branch is pushed or deployed. The live site is still `master` on GitHub Pages.
+Nothing on this branch is live. The live site is still `master` on GitHub Pages. The build and the gate are on GitHub as the branch `rebuild`; the publishing doors, the commits after `de820fc`, are not pushed.
 
 - Hosting cutover to Cloudflare: `wrangler.jsonc` has no routes and no domain.
 - The two doors under `scripts/` are written for this tree and proven in scratch folders only. Do not run them for real before the cutover: the scheduled publisher still runs the old script against `master`. `docs/cutover.md` has the steps.

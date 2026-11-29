@@ -12,7 +12,8 @@ from, and whether a person looks at a preview first. Everything else is here, on
   5. scan what the second build adds to the first, and refuse anything it adds or
      changes outside the post's own files and the lists of posts
   6. run the gate on the second tree. A failure now is the post's fault: Refused
-  7. commit the post's files only, push, wait until the page answers, announce
+  7. commit the post's files only, after checking that what git has staged is the tree
+     that was built and gated; tell the door; push; wait until the page answers; announce
 
 Nothing is built from a work tree: both builds start from `git archive` of master, each
 into an empty folder, so a file left behind by an earlier run cannot be in either.

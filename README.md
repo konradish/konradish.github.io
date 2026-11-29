@@ -81,19 +81,19 @@ What `release()` does with a post:
 4. Builds `master` plus the post, and scans what that build adds to the first: new files whole, and the added lines of changed files. Bridge-2's door scans for personal data, the private deny list and secrets; yours scans for secrets.
 5. Refuses a post that would add or change anything but its own page, share image and image folder, the pages that list posts, and the list of other posts at the foot of each post page.
 6. Runs the gate on the tree with the post. A failure now is the post's fault.
-7. Commits only the record and the image folder (and, for your posts, the line in `tests/konrad-posts.txt`), pushes, and waits until the page answers with the new text. Only then does it say the post is live.
+7. Commits only the record and the image folder (and, for your posts, the line in `tests/konrad-posts.txt`), pushes, and waits until the page answers with the new text. Only then does it say the post is live. Before the commit it compares what git has staged with the tree it built and gated, file by file, and stops if they differ. A picture in a folder that `.gitignore` names, such as `out/` or `build/`, is committed like any other.
 
-Bridge-2's door also keeps every check the old publisher made on the dropped file itself. Its inbox belongs to a jailed agent, so it never follows a symbolic link there, and it scans and publishes its own copy of the image folder, which may hold picture files only (png, jpg, jpeg, gif, webp, avif). It announces in the `#bridge` chat: `PUBLISHED`, `UPDATED` for a revision, `REJECTED` with the reasons in a file, `PARKED` when the essay is not at fault, or `PUSHED` when the page did not answer within ten minutes. A file dropped again that would change nothing is skipped without a word.
+Bridge-2's door also keeps every check the old publisher made on the dropped file itself. Its inbox belongs to a jailed agent, so it never follows a symbolic link there, and it scans and publishes its own copy of the image folder, which may hold picture files only (png, jpg, jpeg, gif, webp, avif). It announces in the `#bridge` chat: `PUBLISHED`, `UPDATED` for a revision, `REJECTED` with the reasons in a file, `PARKED` when the essay is not at fault, or `PUSHED` when the page did not answer within ten minutes. A file dropped again that would change nothing is skipped without a word. It writes each essay into its state file before the push, so a run that is killed after pushing is finished by the next run, which announces the essay once.
 
 Your door reads only the text above a publish boundary: a line that is nothing but an HTML comment with the words `PUBLISH BOUNDARY`. It prints how many lines it left out. A wiki-link above the boundary stops it.
 
 ```bash
 uv run scripts/b2_publish.py --selftest    # every rule of both doors, in scratch folders
-uv run scripts/b2_publish.py --dry-run     # the real inbox; no commit, push, move or chat
+uv run scripts/b2_publish.py --dry-run     # the real inbox; no commit, push, move or chat. It does reset the publisher's own clone
 scripts/publish_post.sh post.md --preview  # your post in dist/, nothing committed
 ```
 
-Tests and dry runs point the doors at scratch folders through `release.Settings`, which has no defaults. `tools/door-proof.md` shows the sixteen essays that have sources going through the new door.
+Tests and dry runs point the doors at scratch folders through `release.Settings`, which has no defaults. A real run reads its places from `SITE_PUBLISH_*` names in the environment and stops on a name it does not know, so a misspelled one cannot leave a real folder in place. `tools/door-proof.md` shows the sixteen essays that have sources going through the new door.
 
 ## What the build makes
 
@@ -140,7 +140,7 @@ Until the cutover the records are that script's output. Run it again to pick up 
 
 ## Not done yet
 
-Nothing here is pushed or deployed. Later steps change these:
+Nothing here is live: visitors still get `master` from GitHub Pages. The build and the gate are on GitHub as the branch `rebuild`, pushed on 2026-11-29 for a first build on Cloudflare. The two publishing doors, the commits after `de820fc`, are not pushed. Later steps change these:
 
 - **Hosting.** The site is not on Cloudflare. `wrangler.jsonc` has no routes and no domain. `CNAME` is still here for GitHub Pages and is not part of `dist/`.
 - **The publisher.** The two doors under `scripts/` are written for this tree and have run in scratch folders only: the tests, `--selftest` and `tools/door-proof.md`. Neither has touched the real inbox, the real remote or the chat. The scheduled publisher still writes Bridge-2 essays to `master` with the old script. Do not run the new ones for real before the cutover; `docs/cutover.md` has the steps.
