@@ -405,7 +405,7 @@ def source_scan_catches_what_it_caught_before(make) -> None:
     """Known-nonzero: a planted phone number, email, LAN host, private address, street address, deny term,
     wiki-link and token are each caught in the source; clean text is not."""
     s = make()
-    bad = ("Call me at 469-555-0100 or mail hidden@example.org. Host tower.lan at 192.168.1.5. "
+    bad = ("Call me at 469-555-0100 or mail hidden@example.org. Host planted-host.lan at 192.168.1.5. "
            "Plantedname lives at 1512 Some Street Ln. See [[Some Vault Note]]. A token: " + token() + ".\n")
     s.drop("planted.md", bad)
     s.drop("clean.md", "A clean paragraph about certificate revocation and contact@konradodell.com.\n")
