@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 from dataclasses import dataclass
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -113,8 +114,30 @@ def typeset(text: str) -> str:
     return text.replace('"', "“")
 
 
-def render_markdown(body: str) -> str:
-    return markdown.Markdown(extensions=MARKDOWN_EXTENSIONS).convert(body)
+def render_markdown(body: str, title: str | None = None) -> str:
+    """A body as HTML. With a title, the body is a post's: see one_h1."""
+    rendered = markdown.Markdown(extensions=MARKDOWN_EXTENSIONS).convert(body)
+    return rendered if title is None else one_h1(rendered, title)
+
+
+def words(fragment: str) -> str:
+    """The text of a piece of HTML: tags out, entities read, each run of space as one."""
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", fragment)).split())
+
+
+def one_h1(body: str, title: str) -> str:
+    """The page template prints the title as the page's one h1. So a level-1 heading in a
+    body is written as an h2, with its id kept, and one that only repeats the title is left out.
+    Essays are often written with a "# Title" first line; the old site printed the title twice."""
+    as_heading = words(markdown.Markdown(extensions=MARKDOWN_EXTENSIONS).convert("# " + " ".join(title.split())))
+    repeats = {as_heading, " ".join(title.split()), typeset(" ".join(title.split()))}
+
+    def swap(match: re.Match) -> str:
+        if words(match["text"]) in repeats:
+            return ""
+        return f"<h2{match['attrs'] or ''}>{match['text']}</h2>{match['gap']}"
+
+    return re.sub(r"<h1(?P<attrs>\s[^>]*)?>(?P<text>.*?)</h1>(?P<gap>\n?)", swap, body, flags=re.S)
 
 
 @dataclass
@@ -180,7 +203,7 @@ def load_post(path: Path, static: Path) -> Post:
         text_field(path, "hero", hero)
         if not (static / "blog" / slug / hero).is_file():
             raise BuildError(f"{path}: hero image not found at static/blog/{slug}/{hero}")
-    html = render_markdown(body)
+    html = render_markdown(body, text_field(path, "title", front["title"]))
     tables = front.get("tables")
     if tables is not None:
         if not isinstance(tables, str) or tables not in TABLE_LAYOUTS:

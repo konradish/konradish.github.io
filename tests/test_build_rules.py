@@ -260,6 +260,24 @@ def test_a_markdown_body_is_rendered(content):
     assert "“quote”" in prose.get_text()
 
 
+def test_a_level_1_heading_in_a_body_becomes_level_2_and_one_that_repeats_the_title_is_left_out(content):
+    """The template prints the title as the one h1 of the page."""
+    body = "# It's \"A Post\" -- again\n\nFirst words.\n\n# A later part\n\nMore.\n\n<h1 class=\"x\">Typed as HTML</h1>\n"
+    post(content, "a-post.md", {**GOOD, "title": "It's \"A Post\" -- again"}, body)
+    built = page(run(content), "a-post")
+    assert [h.get_text() for h in built.find_all("h1")] == ["It’s “A Post” -- again"]
+    prose = built.find(class_="prose")
+    assert [(h.get_text(), h.get("id"), h.get("class")) for h in prose.find_all("h2")] == [
+        ("A later part", "a-later-part", None), ("Typed as HTML", None, ["x"])]
+    assert prose.find("p").get_text() == "First words."
+
+
+def test_a_heading_inside_a_code_block_is_left_alone(content):
+    post(content, "a-post.md", GOOD, "```\n# A Post\n<h1>A Post</h1>\n```\n")
+    code = page(run(content), "a-post").find("pre").get_text()
+    assert code == "# A Post\n<h1>A Post</h1>\n"
+
+
 def test_title_and_excerpt_get_curly_quotes(content):
     post(content, "a-post.md", {**GOOD, "title": "I'm \"Here\"", "excerpt": "It's the agents' turn."})
     built = page(run(content), "a-post")
