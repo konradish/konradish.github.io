@@ -63,6 +63,7 @@ def test_every_value_names_its_source(path):
     data = charts.load(path, build.BuildError)   # the build's own check: a value without a source stops it
     assert re.fullmatch(r"[0-9a-f]{40}", data["commit"]), "a branch name or a short id is not one state of the repository"
     assert data["repo"].startswith("https://github.com/")
+    assert data["seal"] == charts.seal(data)
     measured = [row for chart in data["charts"] for row in chart["rows"]] + data["table"]
     assert measured
     for found in measured:
@@ -254,6 +255,7 @@ def change(tree: Path, how) -> Path:
     path = tree / "charts" / FILES[0].name
     data = copy.deepcopy(DATA[FILES[0]])
     how(data)
+    data["seal"] = charts.seal(data)   # as the script would write it, so the rule under test is the one that speaks
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return path
 
@@ -319,6 +321,28 @@ def test_a_chart_file_that_breaks_a_rule_stops_the_build_and_names_the_file(tree
     path = change(tree, how)
     message = stops(tree)
     assert str(path) in message and why in message
+
+
+@pytest.mark.parametrize("old,new", [
+    ("value: 444.61", "value: 450.0"),          # a wrong value under a true source
+    ("line: 7,", "line: 8,"),                   # a true value under another line
+    ("model on the RTX", "model on my RTX"),    # a joining word changed, which no other rule reads
+], ids=["value", "source", "caption"])
+def test_a_chart_file_changed_by_hand_stops_the_build(tree, old, new):
+    """The build has no clone to read. The seal is how it knows the file is not what the script wrote."""
+    path = tree / "charts" / FILES[0].name
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    message = stops(tree)
+    assert str(path) in message and "changed by hand" in message
+
+
+def test_the_seal_does_not_change_with_the_order_of_the_fields():
+    data = copy.deepcopy(DATA[FILES[0]])
+    assert charts.seal(dict(reversed(list(data.items())))) == data["seal"]
+    data["charts"][0]["rows"][0]["value"] += 0.01
+    assert charts.seal(data) != data["seal"]
 
 
 def test_values_are_printed_as_the_owner_prints_them():

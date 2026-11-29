@@ -13,6 +13,9 @@ writes each value with the file, the line and the key it came from. Before it wr
 - every number in a caption or a label is inside such a phrase (charts.py checks this again
   at every build).
 
+It then seals the file with a digest of what it wrote. The build stops on a file that does not
+match its seal, so a value changed by hand is caught where there is no clone to check it against.
+
 The numbers table on the home page stays typed in content/home.yaml, because it is his text.
 TABLE names the run behind each of its cells. The value and its place are written next to the
 charts, and the gate holds the table to them.
@@ -258,6 +261,7 @@ HEAD = """\
 # `printed` is the line of the write-up that prints the values rounded as the page prints them.
 # `words` are the phrases the captions and labels quote, each with the line it is on.
 # `table` is the run behind each cell of the numbers table in content/home.yaml.
+# `seal` is a digest of the rest. The build stops when the file no longer matches it.
 """
 
 
@@ -267,10 +271,11 @@ def generate(clone: Path) -> dict[Path, str]:
     made = {}
     for recipe in FILES:
         data = {
-            "work": recipe["work"], "repo": REPO, "commit": COMMIT,
+            "work": recipe["work"], "repo": REPO, "commit": COMMIT, "seal": "",
             "charts": [chart(repo, one) for one in recipe["charts"]],
             "table": table(repo, recipe["table"]),
         }
+        data["seal"] = charts.seal(data)
         body = yaml.dump(data, Dumper=Dumper, sort_keys=False, allow_unicode=False, width=1000)
         made[OUT / recipe["file"]] = HEAD + body
     return made

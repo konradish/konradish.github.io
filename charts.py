@@ -6,7 +6,9 @@ A chart file is written by tools/chart_data.py from a repository at a pinned com
 not edited by hand. It names the Work entry it sits under and, for each chart, a kind, the
 unit, a caption and rows of label and value. Every value names the file, line and key it was
 read from. Every number in a caption or a label is inside a phrase that names the line of the
-write-up it is quoted from. A value or a number with no source stops the build.
+write-up it is quoted from. A value or a number with no source stops the build. So does a file
+that is not as the script wrote it: the script seals each file, and a value changed by hand
+breaks the seal.
 
 This module checks the file and does the arithmetic: where each mark goes. The markup is
 templates/_chart.html. The styles are the last block of static/site.css.
@@ -14,6 +16,8 @@ templates/_chart.html. The styles are the last block of static/site.css.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -21,7 +25,7 @@ from pathlib import Path
 import yaml
 from PIL import ImageFont
 
-FILE_FIELDS = {"work", "repo", "commit", "charts"}
+FILE_FIELDS = {"work", "repo", "commit", "seal", "charts"}
 TABLE_FIELDS = {"row", "column", "value", "source"}   # one cell of the entry's numbers table
 CHART_FIELDS = {"id", "kind", "unit", "decimals", "caption", "data", "rows", "printed", "words"}
 ROW_FIELDS = {"label", "value", "source"}
@@ -77,6 +81,16 @@ def measured(where: str, found: dict, stop) -> None:
     source = cited(f"{where}: source", found["source"], SOURCE_FIELDS, stop)
     text(f"{where}: source", "run", source["run"], stop)
     text(f"{where}: source", "key", source["key"], stop)
+
+
+def seal(found: dict) -> str:
+    """What tools/chart_data.py seals a chart file with: a digest of everything in it but the seal.
+    A file changed by hand no longer matches its seal, so a wrong value under a true source stops
+    the build even where there is no clone of the repository to read it against. This catches a
+    slip. It does not catch someone who also writes a new seal; the proof against the repository
+    is the script's --check and the test that runs it."""
+    rest = {name: value for name, value in found.items() if name != "seal"}
+    return hashlib.sha256(json.dumps(rest, sort_keys=True).encode()).hexdigest()
 
 
 def plain(words: str) -> str:
@@ -192,6 +206,7 @@ def load(path: Path, stop) -> dict:
         raise stop(f"{path}: no charts")
     for chart in found["charts"]:
         check(str(path), chart, stop)
+    sealed = seal(found)
     # The cells of the entry's numbers table, which stays typed in home.yaml. The build draws
     # nothing from them; the gate holds the table to them.
     if not isinstance(found.setdefault("table", []), list):
@@ -204,6 +219,9 @@ def load(path: Path, stop) -> dict:
         text(at, "row", cell["row"], stop)
         text(at, "column", cell["column"], stop)
         measured(at, cell, stop)
+    if found["seal"] != sealed:
+        raise stop(f"{path}: this is not the file tools/chart_data.py wrote. Something in it was changed by hand, "
+                   "so it has no source. Change the recipe in the script and run it")
     return found
 
 

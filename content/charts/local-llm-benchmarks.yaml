@@ -4,9 +4,11 @@
 # `printed` is the line of the write-up that prints the values rounded as the page prints them.
 # `words` are the phrases the captions and labels quote, each with the line it is on.
 # `table` is the run behind each cell of the numbers table in content/home.yaml.
+# `seal` is a digest of the rest. The build stops when the file no longer matches it.
 work: Local LLM benchmarks
 repo: https://github.com/konradish/local-llm-benchmarks
 commit: cc15dd6a04ea50d4d281d40948f6a3e56da4edbb
+seal: 1f6bb8cdca7abeeba1cecffd71919277962bb8f7b4e73463f4e27af30cbbde5d
 charts:
 - id: prompt-reading
   kind: bars
