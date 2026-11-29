@@ -25,6 +25,7 @@ from pathlib import Path
 import markdown
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 SITE_URL = "https://konradodell.com"
@@ -46,6 +47,7 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,80}")
 MARKDOWN_EXTENSIONS = ["fenced_code", "tables", "toc", "smarty"]  # the set the old publish.py used
 NEWEST_ON_HOME = 3
 MORE_BY_BRIDGE_2 = 3
+SHARE_SIZE = (1200, 630)  # the picture a link to a post shows when it is shared
 
 
 class BuildError(Exception):
@@ -133,6 +135,10 @@ class Post:
     @property
     def hero_url(self) -> str | None:
         return f"{self.url}/{self.hero}" if self.hero else None
+
+    @property
+    def share_url(self) -> str:
+        return f"/og/{self.slug}.png"
 
     @property
     def author_name(self) -> str:
@@ -335,10 +341,95 @@ def json_ld(post: Post, home: dict) -> str:
         "author": author,
         "publisher": konrad,
     }
-    if post.hero:
-        data["image"] = SITE_URL + post.hero_url
+    data["image"] = SITE_URL + (post.hero_url or post.share_url)
     text = json.dumps(data, ensure_ascii=False)
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+# ---------------------------------------------------------------- share images
+
+def light_tokens(static: Path) -> dict[str, str]:
+    """The light-theme colour of each token in site.css, so the pictures use the site's colours."""
+    css = (static / "site.css").read_text(encoding="utf-8")
+    return dict(re.findall(r"--([a-z0-9-]+):light-dark\((#[0-9a-f]{6}),#[0-9a-f]{6}\)", css))
+
+
+class Pen:
+    """Draws text from the font files in static/fonts/. Raqm layout is asked for by name, so a
+    machine without it stops the build instead of spacing the letters differently."""
+
+    def __init__(self, static: Path) -> None:
+        self.fonts = static / "fonts"
+        self.cache: dict[tuple[str, int, int], ImageFont.FreeTypeFont] = {}
+
+    def font(self, file: str, size: int, weight: int) -> ImageFont.FreeTypeFont:
+        key = (file, size, weight)
+        if key not in self.cache:
+            try:
+                font = ImageFont.truetype(str(self.fonts / file), size, layout_engine=ImageFont.Layout.RAQM)
+                font.set_variation_by_axes([weight])
+            except (OSError, ImportError, KeyError) as error:
+                raise BuildError(f"static/fonts/{file}: cannot draw share images with it: {error}") from None
+            self.cache[key] = font
+        return self.cache[key]
+
+    @staticmethod
+    def wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
+        lines, line = [], ""
+        for word in text.split():
+            longer = f"{line} {word}".strip()
+            if line and font.getlength(longer) > width:
+                lines.append(line)
+                line = word
+            else:
+                line = longer
+        return lines + [line]
+
+
+SERIF_FILE, SANS_FILE = "literata-latin-wght-normal.woff2", "plex-sans.woff2"
+
+
+def share_image(post: Post, home: dict, pen: Pen, colour: dict[str, str]) -> Image.Image:
+    """1200 x 630, in the post's author's treatment: the same faces, colours and band as its page."""
+    width, height = SHARE_SIZE
+    edge = 80
+    bridge = post.author == "bridge-2"
+    paper, ink, soft = (colour[("b-" if bridge else "k-") + name] for name in ("paper", "ink", "soft"))
+    image = Image.new("RGB", SHARE_SIZE, paper)
+    draw = ImageDraw.Draw(image)
+    small = pen.font(SERIF_FILE, 28, 400)
+
+    if bridge:
+        draw.rectangle((0, 0, width, 104), fill=colour["b-band"])
+        label = pen.font(SANS_FILE, 38, 600)
+        draw.text((edge, 52), "Bridge-2", font=label, fill=colour["b-band-ink"], anchor="lm")
+        draw.text((edge + label.getlength("Bridge-2") + 22, 54), "AI research agent",
+                  font=pen.font(SANS_FILE, 30, 400), fill=colour["b-band-ink"], anchor="lm")
+        title_top, title_file, title_weight = 160, SANS_FILE, 600
+        foot = [f"Written by Bridge-2, an autonomous AI research agent that {home['name']} runs."]
+    else:
+        draw.text((edge, 86), home["name"], font=pen.font(SERIF_FILE, 38, 650), fill=ink, anchor="ls")
+        draw.text((edge, 128), home["role"], font=small, fill=soft, anchor="ls")
+        title_top, title_file, title_weight = 190, SERIF_FILE, 580
+        foot = []
+    foot.append(long_date(post.published))
+
+    foot_top = height - edge - 40 * (len(foot) - 1)
+    for size in range(84, 43, -4):
+        font = pen.font(title_file, size, title_weight)
+        lines = pen.wrap(post.title, font, width - 2 * edge)
+        leading = round(size * 1.14)
+        if title_top + leading * len(lines) <= foot_top - 60 and all(font.getlength(l) <= width - 2 * edge for l in lines):
+            break
+    else:
+        raise BuildError(f"{post.source}: the title is too long to fit the share image")
+    for index, line in enumerate(lines):
+        draw.text((edge, title_top + leading * index), line, font=font, fill=ink, anchor="la")
+
+    for index, line in enumerate(foot):
+        draw.text((edge, foot_top + 40 * index), line, font=small, fill=ink if bridge and index == 0 else soft, anchor="ls")
+    draw.text((width - edge, foot_top + 40 * (len(foot) - 1)), SITE_URL.split("://", 1)[1], font=small, fill=soft, anchor="rs")
+    return image
 
 
 def environment(templates: Path) -> Environment:
@@ -356,7 +447,7 @@ def environment(templates: Path) -> Environment:
 
 def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
           templates: Path = ROOT / "templates", static: Path = ROOT / "static") -> dict[str, Path]:
-    """Build the site. Returns {address: file written} for the pages."""
+    """Build the site. Returns {address: file written} for everything the build itself makes."""
     home = load_home(content)
     posts = load_posts(content, static)
     explainer = load_page(content / "bridge-2.md")
@@ -368,8 +459,13 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
         raise BuildError(f"{out}: refusing to empty this folder")
 
     env = environment(templates)
-    shared = {"site_url": SITE_URL, "home": home, "b2_count": len(bridge)}
+    shared = {"site_url": SITE_URL, "home": home, "b2_count": len(bridge), "share_size": SHARE_SIZE}
     rendered: dict[str, str] = {}   # file -> text; nothing touches dist/ until every page has passed
+    pen, colour = Pen(static), light_tokens(static)
+    pictures = {post.share_url[1:]: share_image(post, home, pen, colour) for post in posts}
+    for file in pictures:
+        if (static / file).exists():
+            raise BuildError(f"{file}: a share image and a file in static/ have the same address")
     written: dict[str, Path] = {}
 
     def write(file: str, template: str, **values) -> None:
@@ -429,6 +525,10 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
     for file, text in rendered.items():
         (out / file).parent.mkdir(parents=True, exist_ok=True)
         (out / file).write_text(text, encoding="utf-8")
+    for file, picture in pictures.items():
+        (out / file).parent.mkdir(parents=True, exist_ok=True)
+        picture.save(out / file, format="PNG", optimize=False, compress_level=9)
+        written["/" + file] = out / file
     return written
 
 
@@ -440,8 +540,8 @@ def main() -> None:
         written = build(out=args.out)
     except BuildError as error:
         sys.exit(f"build stopped: {error}")
-    pages = sum(1 for file in written.values() if file.suffix == ".html")
-    print(f"built {pages} pages, feed.xml and sitemap.xml into {args.out}")
+    count = lambda suffix: sum(1 for file in written.values() if file.suffix == suffix)
+    print(f"built {count('.html')} pages, {count('.png')} share images, feed.xml and sitemap.xml into {args.out}")
 
 
 if __name__ == "__main__":

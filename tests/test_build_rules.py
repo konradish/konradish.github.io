@@ -205,6 +205,22 @@ def test_counts_are_written_as_words(n, word):
     assert build.number_word(n) == word
 
 
+def test_share_images_are_the_same_on_every_build(content):
+    post(content, "a-post.md", GOOD)
+    post(content, "an-essay.md", {**ESSAY, "title": "An Essay With a Title Long Enough to Wrap Onto a Second Line"})
+    first = {p.name: p.read_bytes() for p in (run(content) / "og").glob("*.png")}
+    second = {p.name: p.read_bytes() for p in (run(content) / "og").glob("*.png")}
+    assert sorted(first) == ["a-post.png", "an-essay.png"]
+    assert first == second
+    assert first["a-post.png"] != first["an-essay.png"]
+
+
+def test_a_title_too_long_for_the_share_image_stops_the_build(content):
+    path = post(content, "a-post.md", {**GOOD, "title": "word " * 120})
+    message = stops(content)
+    assert str(path) in message and "too long to fit the share image" in message
+
+
 def test_the_output_folder_is_emptied_first(content):
     post(content, "a-post.md", GOOD)
     out = content.parent / "out"

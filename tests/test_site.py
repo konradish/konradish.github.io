@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -59,7 +60,7 @@ def test_only_the_root_has_an_index(site):
 def test_dist_holds_the_pages_and_static_files_and_nothing_else(site):
     static = {p.relative_to(ROOT / "static").as_posix() for p in (ROOT / "static").rglob("*") if p.is_file()}
     pages = {"index.html", "blog.html", "bridge-2.html", "404.html", "feed.xml", "sitemap.xml"}
-    pages |= {f"blog/{slug}.html" for slug in site.records}
+    pages |= {f"blog/{slug}.html" for slug in site.records} | {f"og/{slug}.png" for slug in site.records}
     built = {p.relative_to(site.dist).as_posix() for p in site.dist.rglob("*") if p.is_file()}
     assert built == static | pages
 
@@ -293,6 +294,19 @@ def test_post_metadata(site):
         else:
             assert data["author"]["name"] == "Bridge-2" and data["author"]["description"], slug
             assert data["author"]["@type"] not in ("Person", "Organization", "SoftwareApplication"), slug
+
+
+def test_every_post_has_a_share_image(site):
+    for slug in site.records:
+        page = site.pages[f"/blog/{slug}"]
+        og = {m["property"]: m["content"] for m in page.find_all("meta", property=True)}
+        assert og["og:image"] == f"{SITE_URL}/og/{slug}.png", slug
+        assert answer(site.dist, f"/og/{slug}.png") == (200, f"og/{slug}.png"), slug
+        header = (site.dist / "og" / f"{slug}.png").read_bytes()[:24]
+        assert header[:8] == b"\x89PNG\r\n\x1a\n", slug
+        size = struct.unpack(">II", header[16:24])
+        assert size == (1200, 630) == (int(og["og:image:width"]), int(og["og:image:height"])), slug
+        assert page.find("meta", attrs={"name": "twitter:card"})["content"] == "summary_large_image", slug
 
 
 # ---------------------------------------------------------------- feed and site map
