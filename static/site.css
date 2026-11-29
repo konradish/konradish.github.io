@@ -122,6 +122,8 @@ a:hover{text-decoration-thickness:.12em}
 .prose img{display:block;max-width:100%;height:auto}
 .prose .hero-image{width:100%}
 .prose .poem{white-space:pre-line;font-style:italic;line-height:1.9}
+/* on the narrowest phones a long piece of inline code may break instead of pushing the page sideways */
+@media (max-width:21.9em){.prose code{white-space:normal;overflow-wrap:anywhere}.prose pre code{white-space:pre;overflow-wrap:normal}}
 
 /* Tables are plain. The two in Konrad's post (.said) are a dialogue: what he said, in italic; what the agent did.
    Phone: his line, then the reply set in beneath it. No rules, no bold.
