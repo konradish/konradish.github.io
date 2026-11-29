@@ -130,12 +130,12 @@ a:hover{text-decoration-thickness:.12em}
    Pane: two columns. Wide: his line moves out into the left margin. */
 .prose table{width:100%;border-collapse:collapse;font-size:.889rem;line-height:1.5;margin-top:1.3em}
 .prose th,.prose td{text-align:left;vertical-align:baseline;padding:.45em 1.2rem .45em 0;font-weight:var(--w)}
+.prose tr>:last-child{padding-right:0}
 .prose th{color:var(--soft)}
 /* a table wider than the page scrolls inside its own box; code in a cell may wrap */
 .prose table:not(.said){display:block;overflow-x:auto}
 .prose th code,.prose td code{white-space:normal}
 .said tr>:first-child{font-style:italic}
-.said tr>:last-child{padding-right:0}
 @media (max-width:43.99em){
   .said,.said thead,.said tbody,.said tr,.said th,.said td{display:block}
   .said tr>*{width:auto;padding:0}
