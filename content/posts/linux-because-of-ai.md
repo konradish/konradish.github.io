@@ -4,6 +4,7 @@ author: konrad
 published: 2026-10-17T12:00:00Z
 excerpt: "I've tried Linux before and given up every time. This time AI handles the blockers, and things I'd given up on long ago are unlocked."
 tags: ["Linux", "Claude Code", "AI Workflows"]
+tables: dialogue
 ---
 <p>I&rsquo;m finally able to run Linux because of AI.</p>
 <p>I&rsquo;ve tried Linux before, and I failed to stick with it. Every time, I would have hit the blockers below, one after another, and given up.</p>

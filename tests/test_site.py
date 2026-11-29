@@ -387,7 +387,7 @@ def fonts_fetched(page: BeautifulSoup) -> set[str]:
         italic = any(
             el.name in ITALIC_TAGS
             or "poem" in (el.get("class") or [])
-            or (el.name in ("td", "th") and el.find_previous_sibling(["td", "th"]) is None and el.find_parent(class_="said"))
+            or (el.name in ("td", "th") and el.find_previous_sibling(["td", "th"]) is None and el.find_parent(class_="dialogue"))
             for el in chain
         )
         used.add({(False, False): SERIF, (False, True): SERIF_ITALIC, (True, False): SANS, (True, True): SANS_ITALIC}[(sans, italic)])
@@ -441,7 +441,14 @@ def test_css_sets_faces_where_the_weight_check_expects():
         ".prose code": "mono", ".prose pre": "mono",
     }
     italic = sorted(sel for sel, body in rules if "font-style:italic" in body and "font-family" not in body)
-    assert italic == [".prose .poem", ".said tr>:first-child"]
+    assert italic == [".dialogue tr>:first-child", ".prose .poem"]
+
+
+def test_each_table_layout_has_rules_in_the_stylesheet():
+    """`tables: dialogue` in a record puts the class `dialogue` on the post body; site.css must style it."""
+    css = (ROOT / "static" / "site.css").read_text()
+    for layout in build.TABLE_LAYOUTS:
+        assert f".{layout} table" in css and f".prose:not(.{layout}) table" in css, layout
 
 
 def luminance(colour: str) -> float:

@@ -51,6 +51,11 @@ HERO_TAG = re.compile(
     r'style="width:100%; border-radius:12px; margin-bottom:2rem; border:1px solid var\(--border-color\);">\s*'
 )
 
+# Rule tables-from-front-matter: how a post's tables are laid out. The live pages do not say;
+# the approved design sets the two tables of this post as a dialogue. The field puts a class on
+# the block around the body, so the body itself is not touched.
+TABLES = {"linux-because-of-ai": "dialogue"}
+
 # Bridge-2 explainer: the one sentence that is replaced, and what replaces it.
 EXPLAINER_OLD = (
     "Konrad reviews every essay before it is published: he checks the citations against their sources, "
@@ -287,7 +292,7 @@ def front_matter(front: dict) -> str:
             lines.append(f"{key}: {iso(value)}")
         elif isinstance(value, list):
             lines.append(f"{key}: [{', '.join(quoted(v) for v in value)}]")
-        elif key == "author":
+        elif key in ("author", "tables"):  # one of a few fixed words
             lines.append(f"{key}: {value}")
         else:
             lines.append(f"{key}: {quoted(value)}")
@@ -347,6 +352,10 @@ def migrate_posts(ref: str) -> list[Record]:
         front["tags"] = card.tags
         if hero:
             front["hero"] = hero
+        if slug in TABLES:
+            if "<table" not in body:
+                raise MigrationError(f"{slug}: listed in TABLES, and its body has no table")
+            front["tables"] = TABLES[slug]
         if card.author == "bridge-2" and past.through_publisher:
             front["scanned"] = True
         records.append(Record(slug, front, body, card, past, changes))
@@ -425,6 +434,23 @@ def write_report(ref: str, records: list[Record], explainer_notes: list[str]) ->
         out.append("")
     touched = sorted({c.slug for c in changes})
     out += [f"{len(touched)} posts changed: {', '.join(touched)}. The other {len(records) - len(touched)} are untouched.", ""]
+
+    laid_out = [r for r in records if "tables" in r.front]
+    out += [
+        "## Table layout",
+        "",
+        f"Rule `tables-from-front-matter` ({len(laid_out)} use{'s' if len(laid_out) != 1 else ''}). "
+        "The record says how the post's tables are laid out; the page template puts that word as a class on "
+        "the block around the body. The body is not changed.",
+        "",
+    ]
+    for r in laid_out:
+        out.append(
+            f"- `{r.slug}`: `tables: {r.front['tables']}`, for its {r.body.count('<table')} tables. On a phone each row "
+            "is his line in italic with the reply set in beneath it, as in the approved design. The design's page "
+            "also had ARIA role attributes on the table parts; those would be a change to the body and are not added."
+        )
+    out.append("")
 
     out += [
         "## Dates and order",

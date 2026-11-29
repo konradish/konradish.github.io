@@ -46,11 +46,12 @@ tags: ["AI Alignment", "Verification"]   # kept as data; the site does not show 
 <p>The body. HTML or Markdown.</p>
 ```
 
-Three more optional fields:
+Four more optional fields:
 
 - `updated_anchor`: an id in the body. The "Updated" line links to it.
 - `hero`: an image file name. The file lives at `static/blog/<slug>/<hero>`.
 - `scanned: true`: the essay went through the publisher's secrets and personal-data scan. Only then does its page say so. For `bridge-2` only.
+- `tables: dialogue`: the post's tables are a dialogue, with what he said in the first column and the reply in the second. On a phone each reply is set in beneath his line. The body is not changed; the page puts a class on the block around it.
 
 The file name is the slug, and the page is `/blog/<slug>`.
 

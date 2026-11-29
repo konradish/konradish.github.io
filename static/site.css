@@ -125,7 +125,8 @@ a:hover{text-decoration-thickness:.12em}
 /* on the narrowest phones a long piece of inline code may break instead of pushing the page sideways */
 @media (max-width:21.9em){.prose code{white-space:normal;overflow-wrap:anywhere}.prose pre code{white-space:pre;overflow-wrap:normal}}
 
-/* Tables are plain. The two in Konrad's post (.said) are a dialogue: what he said, in italic; what the agent did.
+/* Tables are plain. In a post whose record says `tables: dialogue` they are a dialogue:
+   what he said, in italic; what the agent did.
    Phone: his line, then the reply set in beneath it. No rules, no bold.
    Pane: two columns. Wide: his line moves out into the left margin. */
 .prose table{width:100%;border-collapse:collapse;font-size:.889rem;line-height:1.5;margin-top:1.3em}
@@ -133,17 +134,17 @@ a:hover{text-decoration-thickness:.12em}
 .prose tr>:last-child{padding-right:0}
 .prose th{color:var(--soft)}
 /* a table wider than the page scrolls inside its own box; code in a cell may wrap */
-.prose table:not(.said){display:block;overflow-x:auto}
+.prose:not(.dialogue) table{display:block;overflow-x:auto}
 .prose th code,.prose td code{white-space:normal}
-.said tr>:first-child{font-style:italic}
+.dialogue tr>:first-child{font-style:italic}
 @media (max-width:43.99em){
-  .said,.said thead,.said tbody,.said tr,.said th,.said td{display:block}
-  .said tr>*{width:auto;padding:0}
-  .said tr>*+*{padding-left:1.25em}
-  .said tbody tr{padding-top:.8em}
-  .said td:empty{display:none}
+  .dialogue table,.dialogue thead,.dialogue tbody,.dialogue tr,.dialogue th,.dialogue td{display:block}
+  .dialogue tr>*{width:auto;padding:0}
+  .dialogue tr>*+*{padding-left:1.25em}
+  .dialogue tbody tr{padding-top:.8em}
+  .dialogue td:empty{display:none}
 }
-@media (min-width:44em){.said tr>:first-child{width:36%}}
+@media (min-width:44em){.dialogue tr>:first-child{width:36%}}
 
 /* After the piece */
 .after{padding-block:1.5rem 2.6rem;border-top:1px solid var(--rule)}
@@ -207,8 +208,8 @@ h2+.work,h2+.list{margin-top:.9rem}
   .hg>.h+*{margin-top:0}
   .hg>h2.h{font-size:1rem;line-height:1.3;letter-spacing:0}
   .band b{position:absolute;left:var(--gutter);width:var(--hang);text-align:right}
-  .prose .said{width:calc(100% + var(--margin));margin-left:calc(-1*var(--margin))}
-  .said tr>:first-child{width:var(--margin);padding-right:1.5rem;text-align:right;font-size:.84rem;text-wrap:balance}
+  .prose.dialogue table{width:calc(100% + var(--margin));margin-left:calc(-1*var(--margin))}
+  .dialogue tr>:first-child{width:var(--margin);padding-right:1.5rem;text-align:right;font-size:.84rem;text-wrap:balance}
   .prose blockquote{margin-left:calc(-1rem - 2px)}
 }
 @media print{.nav,.skip,.after{display:none}}

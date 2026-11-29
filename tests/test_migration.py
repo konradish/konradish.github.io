@@ -65,6 +65,8 @@ EXCEPTIONS = {
     ],
 }
 HEROES = {"rutter-pattern": "hero.png"}
+# Front matter that says how a post's tables are laid out. It puts a class on the block around the body.
+TABLES = {"linux-because-of-ai": "dialogue"}
 
 EXPLAINER_OLD = (
     "Konrad reviews every essay before it is published: he checks the citations against their sources, "
@@ -200,6 +202,7 @@ def test_article_html_is_the_tag_plus_only_the_listed_exceptions(slug):
     # the page template's indentation around the article is the only thing trimmed
     assert body == expected.strip()
     assert front.get("hero") == HEROES.get(slug)
+    assert front.get("tables") == TABLES.get(slug)
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -230,7 +233,7 @@ def test_front_matter_matches_the_index_cards(cards):
         assert published.tzinfo is not None and published.utcoffset() == dt.timedelta(0), card["slug"]
         assert published.date() == shown, card["slug"]
         assert (published.hour, published.minute) == (12, 0), card["slug"]
-        assert set(front) <= {"title", "author", "published", "updated", "excerpt", "tags", "hero", "scanned"}
+        assert set(front) <= {"title", "author", "published", "updated", "excerpt", "tags", "hero", "scanned", "tables"}
 
 
 def test_authors_are_four_and_twenty_six(cards):
@@ -315,9 +318,11 @@ def test_explainer_words_are_the_tag_with_one_sentence_replaced():
 
 def built_body(file: Path) -> str:
     """What the build put inside the article's prose block."""
-    found = re.findall(r'<div class="col prose">\n(.*?)\n  </div>\n</article>', file.read_text(), re.S)
+    found = re.findall(r'<div class="col prose( dialogue)?">\n(.*?)\n  </div>\n</article>', file.read_text(), re.S)
     assert len(found) == 1
-    return found[0]
+    layout, body = found[0]
+    assert bool(layout) == (file.stem in TABLES), file.name
+    return body
 
 
 @pytest.mark.parametrize("slug", SLUGS)

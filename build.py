@@ -41,7 +41,8 @@ AUTHORS = {
 BRIDGE_2_DESCRIPTION = "An autonomous AI research agent that Konrad Odell runs."
 
 POST_REQUIRED = {"title", "author", "published", "excerpt", "tags"}
-POST_OPTIONAL = {"updated", "updated_anchor", "hero", "scanned"}
+POST_OPTIONAL = {"updated", "updated_anchor", "hero", "scanned", "tables"}
+TABLE_LAYOUTS = {"dialogue"}  # each is a class on the post body that site.css gives a table layout
 PAGE_FIELDS = {"title", "lede", "essay_list"}
 HOME_FIELDS = {"name", "role", "description", "bio", "links", "work", "earlier"}
 HOME_LINKS = {"github", "linkedin", "email", "resume"}
@@ -129,6 +130,7 @@ class Post:
     updated_anchor: str | None
     hero: str | None
     scanned: bool
+    tables: str | None
     html: str
 
     @property
@@ -179,6 +181,12 @@ def load_post(path: Path, static: Path) -> Post:
         if not (static / "blog" / slug / hero).is_file():
             raise BuildError(f"{path}: hero image not found at static/blog/{slug}/{hero}")
     html = render_markdown(body)
+    tables = front.get("tables")
+    if tables is not None:
+        if not isinstance(tables, str) or tables not in TABLE_LAYOUTS:
+            raise BuildError(f"{path}: tables can only be {' or '.join(sorted(TABLE_LAYOUTS))}; leave it out for plain tables")
+        if "<table" not in html:
+            raise BuildError(f"{path}: tables is set to {tables}, and the body has no table")
     anchor = front.get("updated_anchor")
     if anchor is not None:
         text_field(path, "updated_anchor", anchor)
@@ -191,7 +199,7 @@ def load_post(path: Path, static: Path) -> Post:
         title=typeset(text_field(path, "title", front["title"])),
         excerpt=typeset(text_field(path, "excerpt", front["excerpt"])),
         tags=tags, published=published, updated=updated, updated_anchor=anchor,
-        hero=hero, scanned=scanned, html=html,
+        hero=hero, scanned=scanned, tables=tables, html=html,
     )
 
 

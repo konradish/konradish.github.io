@@ -30,7 +30,7 @@
     </div>
 {%- endif %}
   </div>
-  <div class="col prose">
+  <div class="col prose{% if post.tables %} {{ post.tables }}{% endif %}">
 {% if post.hero %}<img class="hero-image" src="{{ post.hero_url }}" alt="{{ post.title }}">
 {% endif %}{{ post.html | safe }}
   </div>

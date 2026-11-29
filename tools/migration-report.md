@@ -48,6 +48,12 @@ Any other `h1` in the body becomes an `h2`, so the page has one `h1`.
 
 5 posts changed: a-check-is-worth-what-it-could-have-caught, every-instrument-i-own-flatters-me, rutter-pattern, the-fast-half, twenty-percent-ceiling. The other 25 are untouched.
 
+## Table layout
+
+Rule `tables-from-front-matter` (1 use). The record says how the post's tables are laid out; the page template puts that word as a class on the block around the body. The body is not changed.
+
+- `linux-because-of-ai`: `tables: dialogue`, for its 2 tables. On a phone each row is his line in italic with the reply set in beneath it, as in the approved design. The design's page also had ARIA role attributes on the table parts; those would be a change to the body and are not added.
+
 ## Dates and order
 
 `published` is the date the live page shows, at 12:00 UTC, plus one second for each card below it on the same date in the same author's list. Every list on the new site is sorted by `published`, newest first.

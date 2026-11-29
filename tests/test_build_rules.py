@@ -222,6 +222,31 @@ def test_scanned_cannot_be_claimed_loosely(content, front, message):
     assert message in stops(content)
 
 
+TABLE = "<table>\n<tbody>\n<tr>\n<td>What he said</td>\n<td>What it did</td>\n</tr>\n</tbody>\n</table>"
+
+
+def test_tables_dialogue_puts_the_layout_on_the_post_body_and_leaves_the_body_alone(content):
+    post(content, "a-post.md", {**GOOD, "tables": "dialogue"}, TABLE)
+    post(content, "b-post.md", GOOD, TABLE)
+    out = run(content)
+    assert page(out, "a-post").find(class_="prose")["class"] == ["col", "prose", "dialogue"]
+    assert page(out, "b-post").find(class_="prose")["class"] == ["col", "prose"]
+    for slug in ("a-post", "b-post"):
+        assert TABLE in (out / "blog" / f"{slug}.html").read_text()
+
+
+@pytest.mark.parametrize("front,body,message", [
+    ({**GOOD, "tables": "striped"}, TABLE, "tables can only be dialogue"),
+    ({**GOOD, "tables": True}, TABLE, "tables can only be dialogue"),
+    ({**GOOD, "tables": ["dialogue"]}, TABLE, "tables can only be dialogue"),
+    ({**GOOD, "tables": "dialogue"}, "<p>Words.</p>", "the body has no table"),
+])
+def test_tables_takes_one_word_and_needs_a_table(content, front, body, message):
+    path = post(content, "a-post.md", front, body)
+    stopped = stops(content)
+    assert str(path) in stopped and message in stopped
+
+
 def test_a_hero_image_must_be_in_static(content):
     path = post(content, "a-post.md", {**GOOD, "hero": "hero.png"})
     message = stops(content)
