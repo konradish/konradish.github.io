@@ -144,7 +144,7 @@ class Scratch:
 
     def push(self, site_dir: Path, branch: str) -> None:
         if not self.pushes:
-            raise RuntimeError("the remote did not take the push")
+            raise RuntimeError("the remote did not take the push\nfatal: and git said so on a second line")
         rel.git_push(site_dir, branch)
 
     def live(self, url: str, needles: list[str]) -> bool:
@@ -384,12 +384,17 @@ def missing_keys_and_bad_slugs_are_rejected(make) -> None:
     (s.inbox / "no-front-matter.md").write_text("Just text.\n")
     s.drop("Bad_Slug.md")
     s.drop("fine-name.md", front="slug: ../escape\n")
+    (s.inbox / "bad-yaml.md").write_text("---\ntitle: [unclosed\ndate: 2026-11-29\nexcerpt: e\n---\nText.\n")
     same(s.run(), 1, "exit code")
     for name, reason in [("no-title", "frontmatter missing 'title'"), ("no-date", "frontmatter missing 'date'"),
                          ("no-excerpt", "frontmatter missing 'excerpt'"), ("no-front-matter", "no YAML frontmatter"),
-                         ("Bad_Slug", "must be lowercase-kebab"), ("fine-name", "must be lowercase-kebab")]:
+                         ("Bad_Slug", "must be lowercase-kebab"), ("fine-name", "must be lowercase-kebab"),
+                         ("bad-yaml", "frontmatter: while parsing a flow sequence")]:
         assert reason in s.reasons(name + ".md"), f"{name}: {s.reasons(name + '.md')!r}"
     same(s.commits(), 1, "commits on master")
+    # a reason is one line, in the reason file and in the log, whatever the parser's message looks like
+    same(len(s.reasons("bad-yaml.md").splitlines()), 1, "lines in the reason file for one reason")
+    assert all("\n" not in line for line in s.logged + s.said), [line for line in s.logged + s.said if "\n" in line]
 
 
 def wiki_link_is_rejected(make) -> None:
@@ -1001,6 +1006,8 @@ def a_failed_push_parks(make) -> None:
     same(s.run(), 1, "exit code")
     assert drop.is_file() and not s.folders.rejected.exists(), "the drop was moved"
     assert len(s.said) == 1 and "PARKED" in s.said[0] and "commit or push failed, nothing is published" in s.said[0], s.said
+    assert "the remote did not take the push fatal: and git said so on a second line" in s.said[0], s.said[0]
+    assert all("\n" not in line for line in s.said + s.logged), "a message of several lines went out as several lines"
     site = s.settings.site_dir
     same((sh(["git", "rev-parse", "HEAD"], cwd=site).strip(), sh(["git", "status", "--porcelain"], cwd=site)), (s.head(), ""), "the clone")
     s.pushes = True

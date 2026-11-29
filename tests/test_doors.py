@@ -156,6 +156,26 @@ def test_the_gate_a_door_runs_leaves_out_the_door_tests_and_the_migration_proof(
     assert "--ignore=tests/test_migration.py" in rel.GATE
 
 
+def test_a_gate_failure_says_what_failed(tmp_path):
+    """The line a door reports for a failed gate ends with the test's own message. pytest cuts its
+    summary to the width of the terminal, which without one is 80 columns: the reason was lost."""
+    reason = "two pages share a title, and this sentence is longer than a line of eighty columns has room for"
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_one.py").write_text(f"def test_the_site_is_whole():\n    assert 1 == 2, {reason!r}\n")
+    assert rel.run_gate(tmp_path) == [f"FAILED tests/test_one.py::test_the_site_is_whole - AssertionError: {reason}"]
+    (tmp_path / "tests" / "test_one.py").write_text("def test_the_site_is_whole():\n    assert 1 == 1\n")
+    assert rel.run_gate(tmp_path) == []
+
+
+def test_a_message_is_one_line():
+    """What git or a parser says in several lines is one reason, one log line and one chat line."""
+    refused = rel.Refused(["frontmatter: while parsing\n  in line 1:\n    title: [unclosed\n", "second  reason"])
+    assert refused.reasons == ["frontmatter: while parsing in line 1: title: [unclosed", "second  reason"]
+    parked = rel.Parked("git", "commit or push failed: rc=1: The following paths are ignored\nstatic/blog/build\r\nhint: Use -f")
+    assert parked.message == "commit or push failed: rc=1: The following paths are ignored static/blog/build hint: Use -f"
+    assert str(parked) == parked.message
+
+
 def test_every_post_page_has_one_list_of_other_posts(site):
     """A post may change another post's page only inside this block (release.OTHER_POSTS). If the
     template stops writing it, every new essay would be refused; this test says so first."""

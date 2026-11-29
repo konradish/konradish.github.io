@@ -101,12 +101,18 @@ LIVE_WAIT = 600   # seconds to wait for a pushed post to answer
 LIVE_EVERY = 15
 
 
+def one_line(text: str) -> str:
+    """A message as one line. What git, a parser or a build says can run over several, and a
+    reason is one line of a reason file, a log line or a chat line."""
+    return re.sub(r"\s*[\r\n]+\s*", " ", str(text)).strip()
+
+
 class Refused(Exception):
     """The post is at fault. Nothing was committed. Each reason names what to fix."""
 
     def __init__(self, reasons: list[str]) -> None:
-        super().__init__("; ".join(reasons))
-        self.reasons = list(reasons)
+        self.reasons = [one_line(reason) for reason in reasons]
+        super().__init__("; ".join(self.reasons))
 
 
 class Parked(Exception):
@@ -114,8 +120,8 @@ class Parked(Exception):
     The source stays where it is, and the next run tries again."""
 
     def __init__(self, kind: str, message: str) -> None:
-        super().__init__(message)
-        self.kind, self.message = kind, message
+        self.kind, self.message = kind, one_line(message)
+        super().__init__(self.message)
 
 
 # ---------------------------------------------------------------- small tools
@@ -237,13 +243,14 @@ def run_gate(tree: Path) -> list[str]:
     """The standing gate on a tree. Empty when it passes, else what failed."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["COLUMNS"] = "400"   # pytest cuts each line of its summary to the terminal's width, and the reason is at the end
     try:
         r = subprocess.run([sys.executable, *GATE], cwd=tree, capture_output=True, text=True, timeout=900, env=env)
     except subprocess.TimeoutExpired:
         return ["the gate did not finish in 15 minutes"]
     if r.returncode == 0:
         return []
-    failed = [ln.replace(str(tree) + "/", "")[:300] for ln in r.stdout.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
+    failed = [ln.replace(str(tree) + "/", "")[:400] for ln in r.stdout.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
     last = (r.stdout.strip().splitlines() or r.stderr.strip().splitlines() or ["no output"])[-1]
     return failed[:10] or [f"pytest ended with code {r.returncode}: {last.replace(str(tree) + '/', '')[:300]}"]
 
