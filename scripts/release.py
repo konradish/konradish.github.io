@@ -605,6 +605,32 @@ def outside_its_own(changes: Changes, slug: str, first: Path, second: Path) -> l
     return outside
 
 
+def staged_differs(site: Path, tree: Path, files: list[str]) -> list[str]:
+    """The post's files as git has staged them, against the same paths in the tree that was
+    built, scanned and gated: every name that one side lacks or that does not hold the same
+    bytes. Left to itself git leaves out a file that .gitignore names, and the site's own
+    settings can have it rewrite a file on the way in; either way the commit would not be the
+    tree that passed."""
+    built: dict[str, Path] = {}
+    for name in files:
+        path = tree / name
+        for item in (sorted(p for p in path.rglob("*") if not p.is_dir()) if path.is_dir() else [path]):
+            built[item.relative_to(tree).as_posix()] = item
+    hashed = subprocess.run(["git", "hash-object", "--no-filters", "--stdin-paths"], cwd=site, capture_output=True, text=True,
+                            input="".join(f"{path}\n" for path in built.values()), timeout=300)
+    listed = subprocess.run(["git", "ls-files", "--cached", "--stage", "-z", "--", *files], cwd=site, capture_output=True,
+                            text=True, timeout=300)
+    if hashed.returncode != 0 or listed.returncode != 0:
+        raise RuntimeError(f"cannot compare what is staged with what was built: {(hashed.stderr or listed.stderr).strip()[:300]}")
+    want = dict(zip(built, hashed.stdout.split(), strict=True))
+    have = {}
+    for entry in listed.stdout.split("\0"):
+        if entry:
+            about, name = entry.split("\t", 1)
+            have[name] = about.split()[1]
+    return sorted(name for name in want.keys() | have.keys() if want.get(name) != have.get(name))
+
+
 def reserved_names(dist: Path) -> set[str]:
     """Every name at the top of the built site: its pages, folders and files, with and without
     their extensions. A post with one of these as its slug would sit beside, or under, a page
@@ -836,11 +862,16 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
                 build_tree(site, site / "dist")
                 outcome.kind = "preview"
                 return outcome
-            sh(["git", "add", "--all", "--", *files], cwd=site)
+            # --force: .gitignore is about what people leave lying in a checkout, not about a post's
+            # pictures. Without it a picture in a folder called out or build stays out of the commit.
+            sh(["git", "add", "--force", "--all", "--", *files], cwd=site)
             staged = sh(["git", "diff", "--cached", "--name-only"], cwd=site).split()
             stray = [name for name in staged if not any(name == f or name.startswith(f + "/") for f in files)]
             if stray or not staged:
                 raise RuntimeError(f"the commit would not hold exactly the post's files (staged: {staged})")
+            differs = staged_differs(site, with_post, files)
+            if differs:
+                raise RuntimeError(f"git staged something other than what was built and checked: {', '.join(differs[:10])}")
             identity = ["-c", f"user.name={door.committer[0]}", "-c", f"user.email={door.committer[1]}"] if door.committer else []
             author = ["--author", f"{door.committer[0]} <{door.committer[1]}>"] if door.committer else []
             sh(["git", *identity, "commit", "-q", *author, "-m", door.message(source, new)], cwd=site)
@@ -849,7 +880,7 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
         except Exception as e:
             try:
                 sh(["git", "reset", "-q", "--hard", base], cwd=site)
-                sh(["git", "clean", "-qfd", "--", *files], cwd=site)
+                sh(["git", "clean", "-qfdx", "--", *files], cwd=site)   # -x: also what .gitignore names, under the post's paths only
             except Exception as again:
                 say(f"could not put the checkout back: {again}")
             raise Parked("git", f"commit or push failed, nothing is published: {e}") from None

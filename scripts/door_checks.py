@@ -622,6 +622,81 @@ def images_go_with_the_essay_and_only_images(make) -> None:
     same(s.commits(), 2, "commits on master")
 
 
+def what_git_ignores_is_still_committed(make) -> None:
+    """The commit holds every file that was built and checked, also where .gitignore names it: a picture in
+    a subfolder called out, and the image folder of an essay whose slug is build. Master stays whole."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    ignored = s.on_master(".gitignore").split()
+    assert "out/" in ignored and "build/" in ignored, "the site no longer ignores these names; the check proves nothing"
+    (s.inbox / "with-charts" / "out").mkdir(parents=True)
+    (s.inbox / "with-charts" / "plain.png").write_bytes(png)
+    (s.inbox / "with-charts" / "out" / "chart.png").write_bytes(png)
+    s.drop("with-charts.md", "![plain](/blog/with-charts/plain.png)\n\n![chart](/blog/with-charts/out/chart.png)\n",
+           title="With Charts")
+    (s.inbox / "build").mkdir()
+    (s.inbox / "build" / "hero.png").write_bytes(png)
+    s.drop("build.md", title="How It Is Built", front="hero: hero.png\n")
+    same(s.run(), 0, f"exit code ({s.logged})")
+    same([line.split(" ")[0] for line in s.logged[1:]], ["PUBLISHED", "PUBLISHED"], "log")
+    pictures = ["static/blog/build/hero.png", "static/blog/with-charts/out/chart.png", "static/blog/with-charts/plain.png"]
+    same(sh(["git", "-C", str(s.origin), "ls-tree", "-r", "--name-only", "master", "static/blog/build", "static/blog/with-charts"]).split(),
+         pictures, "the two essays' pictures on master")
+    for name in pictures:
+        shown = subprocess.run(["git", "-C", str(s.origin), "show", f"master:{name}"], capture_output=True).stdout
+        same(shown == png, True, f"{name} on master is the picture that was dropped")
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        for name in pictures:
+            assert (Path(tmp) / "dist" / name[len("static/"):]).is_file(), f"a build of master has no {name[len('static/'):]}"
+    site = s.settings.site_dir
+    same(sh(["git", "status", "--porcelain", "--ignored"], cwd=site), "", "the publisher's clone afterwards")
+    # when the commit cannot be made, nothing of the essay stays behind in the clone, ignored by git or not
+    (s.inbox / "temp").mkdir()
+    (s.inbox / "temp" / "hero.png").write_bytes(png)
+    s.drop("temp.md", title="For a While", front="hero: hero.png\n")
+    real = rel.sh
+
+    def no_add(args: list[str], cwd: Path | None = None) -> str:
+        if args[:2] == ["git", "add"]:
+            raise RuntimeError("git add did not run")
+        return real(args, cwd)
+
+    rel.sh = no_add
+    try:
+        same(s.run(), 1, "exit code when git add fails")
+    finally:
+        rel.sh = real
+    assert s.log_has("PARKED temp.md: commit or push failed, nothing is published: git add did not run"), s.logged
+    same(sh(["git", "status", "--porcelain", "--ignored"], cwd=site), "", "the publisher's clone after a commit that could not be made")
+
+
+def the_commit_is_the_tree_that_was_checked(make) -> None:
+    """Before it commits, the door compares what git has staged with the tree it built, scanned and gated.
+    Here the site's own settings would have git rewrite a picture on its way in: nothing is committed."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    assert b"\r\n" in png, "the picture has no line end for git to rewrite; the check proves nothing"
+    s.change_master({".gitattributes": "*.png text\n"})
+    before = s.head()
+    (s.inbox / "with-a-picture").mkdir()
+    (s.inbox / "with-a-picture" / "hero.png").write_bytes(png)
+    drop = s.drop("with-a-picture.md", front="hero: hero.png\n")
+    same(s.run(), 1, "exit code")
+    same((s.head(), drop.is_file(), s.folders.rejected.exists()), (before, True, False), "master, the drop, a reject")
+    assert len(s.said) == 1 and "PARKED with-a-picture.md" in s.said[0] and \
+        "git staged something other than what was built and checked: static/blog/with-a-picture/hero.png" in s.said[0], s.said
+    site = s.settings.site_dir
+    same((sh(["git", "rev-parse", "HEAD"], cwd=site).strip(), sh(["git", "status", "--porcelain", "--ignored"], cwd=site)),
+         (before, ""), "the publisher's clone")
+    # the setting is taken off master: the same drop goes out, and the picture on master is the one dropped
+    s.change_master({".gitattributes": None})
+    same(s.run(), 0, "exit code once master is repaired")
+    shown = subprocess.run(["git", "-C", str(s.origin), "show", "master:static/blog/with-a-picture/hero.png"], capture_output=True).stdout
+    same(shown == png, True, "the picture on master")
+
+
 def a_symbolic_link_is_never_read(make) -> None:
     """A drop that is a symbolic link is rejected without being read."""
     s = make()
@@ -1027,6 +1102,21 @@ def his_dry_run_touches_nothing(make) -> None:
     same((s.head(), s.his_state(), sorted(p.name for p in s.his_checkout().iterdir())), before, "master and his checkout")
 
 
+def his_pictures_are_all_committed(make) -> None:
+    """His door shares the commit step: a picture in a folder that .gitignore names goes out with the post."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    post = s.write_post("with-his-charts.md", "![chart](/blog/with-his-charts/out/chart.png)\n")
+    (post.parent / "with-his-charts" / "out").mkdir(parents=True)
+    (post.parent / "with-his-charts" / "out" / "chart.png").write_bytes(png)
+    code, said = s.his_door(post)
+    same(code, 0, f"exit code ({said})")
+    same(s.last_commit()[1], ["content/posts/with-his-charts.md", "static/blog/with-his-charts/out/chart.png", "tests/konrad-posts.txt"],
+         "files in the commit")
+    his = s.his_checkout()
+    same((s.his_state()[0], sh(["git", "status", "--porcelain", "--ignored"], cwd=his)), (s.head(), ""), "his checkout afterwards")
+
+
 def his_post_passes_the_real_gate(make) -> None:
     """On the real site with the real gate: his post is published, because the door put its slug on the list the gate reads."""
     s = make(full=True, gate=rel.run_gate)
@@ -1044,6 +1134,7 @@ HIS_CHECKS: list[Callable] = [
     his_door_needs_a_checkout_at_master,
     his_revision_is_an_update,
     his_dry_run_touches_nothing,
+    his_pictures_are_all_committed,
     his_post_passes_the_real_gate,
 ]
 
@@ -1070,6 +1161,8 @@ BRIDGE_2_CHECKS: list[Callable] = [
     poem_wrapper_becomes_the_poem_class,
     inline_style_and_script_are_rejected,
     images_go_with_the_essay_and_only_images,
+    what_git_ignores_is_still_committed,
+    the_commit_is_the_tree_that_was_checked,
     a_symbolic_link_is_never_read,
     a_picture_swapped_after_the_scan_is_not_published,
     the_publishers_folders_must_be_real_folders,

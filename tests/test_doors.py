@@ -74,6 +74,30 @@ def test_a_gitleaks_that_cannot_run_is_a_reason_not_a_pass(tmp_path, monkeypatch
     assert scratch.commits() == 1
 
 
+def test_what_is_staged_is_compared_with_what_was_built(tmp_path):
+    """release.staged_differs names every file of the post that git has not staged as it was built:
+    one that is missing from the index, one that is only in the index, and one with other bytes."""
+    repo, tree = tmp_path / "repo", tmp_path / "tree"
+    for folder in (repo, tree):
+        (folder / "static/blog/x/out").mkdir(parents=True)
+        (folder / "content/posts").mkdir(parents=True)
+        (folder / "content/posts/x.md").write_text("the record\n")
+        (folder / "static/blog/x/kept.png").write_bytes(b"kept")
+        (folder / "static/blog/x/out/left-out.png").write_bytes(b"left out")
+    (repo / "static/blog/x/only-staged.png").write_bytes(b"not in the tree that was built")
+    (repo / "static/blog/x/kept.png").write_bytes(b"other bytes")
+    (repo / ".gitignore").write_text("out/\n")
+    rel.sh(["git", "init", "-q"], cwd=repo)
+    files = ["content/posts/x.md", "static/blog/x"]
+    rel.sh(["git", "add", "--all", "--", *files], cwd=repo)      # without --force: out/ is left out
+    assert rel.staged_differs(repo, tree, files) == [
+        "static/blog/x/kept.png", "static/blog/x/only-staged.png", "static/blog/x/out/left-out.png"]
+    (repo / "static/blog/x/only-staged.png").unlink()
+    (repo / "static/blog/x/kept.png").write_bytes(b"kept")
+    rel.sh(["git", "add", "--force", "--all", "--", *files], cwd=repo)
+    assert rel.staged_differs(repo, tree, files) == []
+
+
 def test_no_setting_has_a_default():
     """A test, a dry run or a proof has to name every folder, the remote, the chat hook and the deny
     list itself. Leaving one out is an error, never a quiet use of the real one."""
