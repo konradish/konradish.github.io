@@ -212,13 +212,14 @@ h2+.work,h2+.list{margin-top:.9rem}
 @media print{.nav,.skip,.after{display:none}}
 
 /* Charts under a Work entry: content/charts/, charts.py, templates/_chart.html.
-   No box and no grid. A caption in his words, one label and one value to a mark, in the face
-   and the ink of the notes around it. The drawing is 358 units across; at 19.889rem a unit is
-   one pixel on a 390 px phone and the text in it stays the size of the notes at every root size. */
+   No box and no grid. A caption in his words, set back in the soft tone; one label and one
+   value to a mark, in the face and the ink of the notes around it. The drawing is 358 units
+   across; at 19.889rem a unit is one pixel on a 390 px phone and the text in it stays the size
+   of the notes at every root size. */
 .chart{margin:.75rem 0 0;font-size:.889rem;line-height:1.5}
 .chart+.figs{margin-top:.75rem}
-.chart figcaption{text-wrap:pretty}
-.chart a{color:var(--soft);text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .4rem;margin-inline:-.4rem}
+.chart figcaption{color:var(--soft);text-wrap:pretty}
+.chart a{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .4rem;margin-inline:-.4rem}
 .chart svg{display:block;width:19.889rem;max-width:100%;height:auto;margin-top:.3rem;overflow:visible}
 .chart text{font-size:16px;fill:currentColor;font-variant-numeric:tabular-nums lining-nums}
 .chart path{fill:var(--soft)}
