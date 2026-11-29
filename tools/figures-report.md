@@ -145,7 +145,7 @@ Each chart's "Data" link opens `data/hydra-ledger.jsonl` at the pinned commit.
 | Total | 118,897 bytes | 121,681 bytes |
 | Page height at 390 px wide | 3,243 px | 3,498 px |
 
-The budget is 150,000 bytes. The page is 255 px taller at 390 px wide, with the inset gone and two charts added.
+The budget is 150,000 bytes. At 390 px wide the two charts with their captions take 318 px: the page is 3,180 px tall with the sentence whole and no charts. The inset took 63 px of the old page, so the page is 255 px taller than it was.
 
 ## Known limits
 
