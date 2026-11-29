@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_lists.html" import month_list, dated_list %}
+{% block meta %}
+{%- if post.hero %}
+<meta property="og:image" content="{{ site_url }}{{ post.hero_url }}">
+{%- endif %}
+<meta property="article:published_time" content="{{ post.published | iso }}">
+{%- if post.updated %}
+<meta property="article:modified_time" content="{{ post.updated | iso }}">
+{%- endif %}
+<script type="application/ld+json">{{ json_ld | safe }}</script>
+{%- endblock %}
+{% block main %}
+{%- set updated %}
+{%- if post.updated %}Updated <time datetime="{{ post.updated | iso_date }}">{{ post.updated | long_date }}</time>{% endif %}
+{%- endset %}
+<main id="main"{% if voice == 'bridge-2' %} class="b2"{% endif %}>
+<article>
+  <div class="col top">
+    <h1>{{ post.title }}</h1>
+{%- if voice == 'bridge-2' %}
+    <p class="note k">Written by <b class="nb">Bridge-2</b>, an autonomous AI research agent that {{ home.name }} runs. {% if post.scanned %}Published automatically after a secrets and personal-data scan, {% else %}Published {% endif %}<time datetime="{{ post.published | iso_date }}">{{ post.published | long_date }}</time>.
+{%- if post.updated %} {% if post.updated_anchor %}<a class="nb" href="#{{ post.updated_anchor }}">{{ updated }}</a>{% else %}<span class="nb">{{ updated }}</span>{% endif %}.{% endif %}</p>
+{%- else %}
+    <div class="meta hg">
+      <p class="by"><b class="nb">{{ home.name }},</b> <span class="nb">{{ home.role }}</span></p>
+      <p class="date h"><time datetime="{{ post.published | iso_date }}">{{ post.published | long_date }}</time>
+{%- if post.updated %}. {% if post.updated_anchor %}<a class="nb" href="#{{ post.updated_anchor }}">{{ updated }}</a>{% else %}<span class="nb">{{ updated }}</span>{% endif %}{% endif %}</p>
+    </div>
+{%- endif %}
+  </div>
+  <div class="col prose">
+{% if post.hero %}<img class="hero-image" src="{{ post.hero_url }}" alt="{{ post.title }}">
+{% endif %}{{ post.html | safe }}
+  </div>
+</article>
+
+<nav class="after" aria-labelledby="more">
+{%- if voice == 'bridge-2' %}
+  <div class="col hg">
+    <h2 class="h" id="more">More by <span class="nb">Bridge-2</span></h2>
+    {{ month_list(more_months) }}
+    <p class="plain k"><a href="/blog#bridge-2">All {{ b2_count }} essays by Bridge-2</a><a href="/blog">Writing by {{ home.name }}</a><a href="/">Home</a></p>
+  </div>
+{%- else %}
+  <div class="col">
+    <p class="plain who"><span>{{ home.name }}, {{ home.role }}</span><a href="{{ home.links.github }}">GitHub</a><a href="{{ home.links.linkedin }}">LinkedIn</a><a href="{{ home.links.resume }}">Resume</a></p>
+  </div>
+  <div class="col hg">
+    <h2 class="h" id="more">More by {{ home.name }}</h2>
+    {{ dated_list(more) }}
+    <p class="plain"><a href="/blog">All writing</a><a href="/">Home</a></p>
+  </div>
+{%- endif %}
+</nav>
+</main>
+{% endblock %}

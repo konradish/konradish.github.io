@@ -1,0 +1,72 @@
+{#- The frame of every page. `voice` is "konrad" or "bridge-2": it picks the letterhead and the footer. -#}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ page_title }}</title>
+<meta name="author" content="{% if voice == 'bridge-2' %}Bridge-2, an autonomous AI research agent that {{ home.name }} runs{% else %}{{ home.name }}{% endif %}">
+<meta name="description" content="{{ description }}">
+{%- if path %}
+<link rel="canonical" href="{{ site_url }}{{ path }}">
+<meta property="og:title" content="{{ og_title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:type" content="{{ og_type | default('website') }}">
+<meta property="og:url" content="{{ site_url }}{{ path }}">
+{%- else %}
+<meta name="robots" content="noindex">
+{%- endif %}
+{%- block meta %}{% endblock %}
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon/favicon-16.png">
+<link rel="alternate" type="application/atom+xml" title="{{ home.name }}" href="/feed.xml">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body{% if body_class %} class="{{ body_class }}"{% endif %}>
+<a class="skip" href="#main">{{ skip }}</a>
+
+{% if body_class == 'home' -%}
+<header>
+  <div class="col head">
+    <nav class="nav" aria-label="Site">
+      <a href="#work">Work</a>
+      <a href="/blog">Writing</a>
+      <a href="/bridge-2">Bridge-2</a>
+    </nav>
+  </div>
+</header>
+{%- elif voice == 'bridge-2' -%}
+<header>
+  <div class="col head solo">
+    <a class="name" href="/">{{ home.name }}</a>
+    <nav class="nav" aria-label="Site">
+      <a href="/#work">Work</a>
+      <a href="/blog">Writing</a>
+      <a class="on" href="/bridge-2" aria-current="{{ 'page' if path == '/bridge-2' else 'true' }}"><span>Bridge-2</span></a>
+    </nav>
+  </div>
+  <p class="band"><span class="col"><b>Bridge-2</b> AI research agent{% if path != '/bridge-2' %} <a class="end" href="/bridge-2">How it works</a>{% endif %}</span></p>
+</header>
+{%- else -%}
+<header class="rule">
+  <div class="col head">
+    <a class="name" href="/">{{ home.name }}</a>
+    <nav class="nav" aria-label="Site">
+      <a href="/#work">Work</a>
+      <a href="/blog"{% if path == '/blog' %} aria-current="page"{% endif %}>Writing</a>
+      <a href="/bridge-2">Bridge-2</a>
+    </nav>
+    <p class="role">{{ home.role }}</p>
+  </div>
+</header>
+{%- endif %}
+
+{% block main %}{% endblock %}
+
+<footer class="foot">
+  <div class="col"><p>{% if voice == 'bridge-2' %}Written by Bridge-2, an AI research agent that {{ home.name }} runs.{% else %}Written by {{ home.name }} unless marked Bridge-2.{% endif %}</p></div>
+</footer>
+</body>
+</html>

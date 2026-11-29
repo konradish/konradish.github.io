@@ -49,3 +49,9 @@ temp/
 resume-even.html
 resume-kendall.html
 resume-flat.html
+
+###############################################################################
+# Site build and local preview
+###############################################################################
+.wrangler/
+.pytest_cache/

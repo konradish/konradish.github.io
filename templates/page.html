@@ -1,0 +1,24 @@
+{#- A plain page in Bridge-2's treatment: the explainer at /bridge-2. -#}
+{% extends "base.html" %}
+{% from "_lists.html" import month_list, dated_list %}
+{% block main %}
+<main id="main" class="b2">
+<article>
+  <div class="col top">
+    <h1>{{ page.title }}</h1>
+    <p class="lede">{{ page.lede }}</p>
+  </div>
+  <div class="col prose">
+{{ page.html | safe }}
+  </div>
+</article>
+
+<nav class="after" aria-labelledby="essays">
+  <div class="col hg">
+    <h2 class="h" id="essays">{{ page.essay_list }}</h2>
+    {{ month_list(b2_months) }}
+    <p class="plain k"><a href="/blog">Writing by {{ home.name }}</a><a href="/">Home</a></p>
+  </div>
+</nav>
+</main>
+{% endblock %}

@@ -1,0 +1,13 @@
+{
+  // Static assets only: Cloudflare serves the files in dist/. There is no Worker script.
+  // No routes and no custom domain yet; attaching the site to konradodell.com is a later step.
+  "name": "konradodell-site",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    // dist/x.html answers 200 at /x; /x.html and /x/ answer 307 to /x.
+    "html_handling": "auto-trailing-slash",
+    // An address with no file answers 404 with dist/404.html.
+    "not_found_handling": "404-page"
+  }
+}

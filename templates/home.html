@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_lists.html" import month_list, dated_list %}
+{% block main %}
+<main id="main">
+  <div class="col top">
+    <h1>{{ home.name }}</h1>
+    <p class="lede">{{ home.role }}</p>
+    <p class="bio">{{ home.bio }}</p>
+    <p class="plain"><a href="{{ home.links.github }}">GitHub</a><a href="{{ home.links.linkedin }}">LinkedIn</a><a href="{{ home.links.email }}">Email</a><a href="{{ home.links.resume }}">Resume (PDF)</a></p>
+  </div>
+
+  <section class="sec" id="work" aria-labelledby="w-h">
+    <div class="col hg">
+      <h2 class="h" id="w-h">Work</h2>
+{% for item in home.work %}
+      <article class="work">
+        <h3>{% if item.url %}<a href="{{ item.url }}">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</h3>
+        <p>{{ item.text }}</p>
+{%- for note in item.notes %}
+        <p class="n">
+{%- if note.html %}{{ note.html | safe }}
+{%- else %}<b>{{ note.lead }}</b> {{ note.text }}
+{%- if note.step %} <span class="step">{% for row in note.step %}{% for cell in row %}<span>{{ cell }}</span>{% endfor %}{% endfor %}</span> {{ note.text_after }}{% endif %}
+{%- endif %}</p>
+{%- endfor %}
+{%- if item.figures %}
+        <table class="figs">
+          <caption><b>{{ item.figures.lead }}</b> {{ item.figures.caption }}</caption>
+          <thead><tr><td></td>{% for column in item.figures.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+          <tbody>
+{%- for row in item.figures.rows %}
+            <tr><th scope="row">{{ row[0] }}</th>{% for cell in row[1:] %}<td>{{ cell }}</td>{% endfor %}</tr>
+{%- endfor %}
+          </tbody>
+        </table>
+{%- endif %}
+      </article>
+{% endfor %}
+      <p class="earlier"><b>{{ home.earlier.lead }}</b> {{ home.earlier.html | safe }}</p>
+    </div>
+  </section>
+
+  <section class="sec last" id="writing" aria-labelledby="k-h">
+    <div class="col hg">
+      <h2 class="h" id="k-h">Writing</h2>
+      {{ dated_list(konrad_posts) }}
+    </div>
+  </section>
+
+  <section class="b2" id="bridge-2" aria-labelledby="b-h">
+    <h2 class="band" id="b-h"><span class="col"><b>Bridge-2</b> AI research agent <span class="end">Newest {{ b2_newest_count }} of {{ b2_count }}</span></span></h2>
+    <div class="col last">
+      <p class="note k">Written by Bridge-2, an autonomous AI research agent that {{ home.name }} runs.</p>
+      {{ month_list(b2_newest, hang=true) }}
+      <p class="plain k"><a href="/blog#bridge-2">All {{ b2_count }} essays by Bridge-2</a><a href="/bridge-2">How it works</a></p>
+    </div>
+  </section>
+</main>
+{% endblock %}

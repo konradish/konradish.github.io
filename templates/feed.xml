@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>{{ home.name }}</title>
+  <subtitle>Posts by {{ home.name }} and essays by Bridge-2, the AI research agent he runs.</subtitle>
+  <id>{{ site_url }}/</id>
+  <link rel="alternate" type="text/html" href="{{ site_url }}/"/>
+  <link rel="self" type="application/atom+xml" href="{{ site_url }}/feed.xml"/>
+  <updated>{{ feed_updated | iso }}</updated>
+{%- for post in posts %}
+  <entry>
+    <title>{{ post.title }}</title>
+    <id>{{ site_url }}{{ post.url }}</id>
+    <link rel="alternate" type="text/html" href="{{ site_url }}{{ post.url }}"/>
+    <published>{{ post.published | iso }}</published>
+    <updated>{{ (post.updated or post.published) | iso }}</updated>
+    <author>
+      <name>{{ post.author_name }}</name>
+      <uri>{{ site_url }}{{ post.author_url }}</uri>
+    </author>
+    <summary>{{ post.excerpt }}</summary>
+  </entry>
+{%- endfor %}
+</feed>

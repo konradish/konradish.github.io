@@ -1,0 +1,7 @@
+# Response headers for every file Cloudflare serves from dist/.
+# One policy for the whole site. The two cloudflareinsights hosts are Cloudflare Web Analytics.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

@@ -1,0 +1,23 @@
+{#- The two kinds of list of posts. Every list on the site is one of these, filled from the records. -#}
+{%- macro month_list(months, hang=false) -%}
+<ol>
+{%- for month in months %}
+        <li class="month{% if hang %} hg{% endif %}"><h3{% if hang %} class="h"{% endif %}><time datetime="{{ month.iso }}">{{ month.label }}</time></h3>
+          <ol class="list">
+{%- for post in month.posts %}
+            <li><a href="{{ post.url }}">{{ post.title }}</a></li>
+{%- endfor %}
+          </ol></li>
+{%- endfor %}
+      </ol>
+{%- endmacro -%}
+{%- macro dated_list(posts, excerpts=false) -%}
+<ul class="list dated">
+{%- for post in posts %}
+        <li><a href="{{ post.url }}">{{ post.title }}</a> <time datetime="{{ post.published | iso_date }}">{{ post.published | long_date }}</time>
+{%- if excerpts %}
+          <p class="x">{{ post.excerpt }}</p>
+{%- endif %}</li>
+{%- endfor %}
+      </ul>
+{%- endmacro -%}
