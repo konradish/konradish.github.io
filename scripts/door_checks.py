@@ -1,0 +1,813 @@
+"""Made-up posts through the real doors, in scratch folders.
+
+Each check here states one rule of the publishing doors and proves it on a scratch copy of
+the site: its own git remote (a bare repository in a temp folder), its own inbox, a made-up
+deny list, a fixed clock, and a recorder where the chat would be. Nothing here can reach the
+real inbox, the real remote, the real chat or the real deny list: Scratch names every setting
+itself, and release.Settings has no defaults to fall back on.
+
+    uv run scripts/b2_publish.py --selftest     runs every check, with the real gitleaks
+    uv run pytest                               runs the same checks (tests/test_doors.py), with a
+                                                stand-in for gitleaks so the gate needs no binary
+"""
+
+from __future__ import annotations
+
+import atexit
+import datetime as dt
+import random
+import re
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import b2_publish  # noqa: E402
+import release as rel  # noqa: E402
+from release import Settings, sh  # noqa: E402
+
+ROOT = rel.ROOT
+GIT = ["git", "-c", "user.name=selftest", "-c", "user.email=contact@konradodell.com", "-c", "commit.gpgsign=false"]
+ZONE = dt.timezone(dt.timedelta(hours=-6))
+CLOCK = dt.datetime(2026, 11, 29, 10, 0, 0, tzinfo=ZONE)   # 16:00 UTC, the same calendar day
+TODAY = "2026-11-29"
+DENY = ["Plantedname", "Planted Twoword"]
+SITE_URL = "https://site.test"
+
+# The site the mini checks start from: one post by Konrad Odell and two essays by Bridge-2.
+# The older essay carries a deny term, as two essays on the real site do.
+MINI_POSTS = {
+    "his-post": ("konrad", "2026-01-02T12:00:00Z", "His Post", "<p>Written by hand.</p>\n", ""),
+    "old-essay": ("bridge-2", "2026-03-01T12:00:00Z", "An Old Essay",
+                  "<p>An essay from before the publisher. It names Plantedname.</p>\n", ""),
+    "second-essay": ("bridge-2", "2026-03-01T12:00:01Z", "A Second Essay", "Some *words* through the publisher.\n",
+                     "scanned: true\n"),
+}
+
+_seeds: dict[bool, Path] = {}
+_room: tempfile.TemporaryDirectory | None = None
+
+
+def room() -> Path:
+    """One temp folder for everything this module makes; removed when Python exits."""
+    global _room
+    if _room is None:
+        _room = tempfile.TemporaryDirectory(prefix="door-checks-")
+        atexit.register(_room.cleanup)
+    return Path(_room.name)
+
+
+def token() -> str:
+    """Something a secret scanner flags, made up on the spot so no such string is in the repo."""
+    return "ghp_" + "".join(random.choices(string.ascii_letters + string.digits, k=36))
+
+
+def stand_in_gitleaks(path: Path, label: str) -> list[str]:
+    """For the standing gate, which must not need the gitleaks binary: flags the one shape token() makes."""
+    found = []
+    for file in sorted(p for p in Path(path).rglob("*") if p.is_file()):
+        for number, line in enumerate(file.read_bytes().decode("utf-8", "replace").splitlines(), 1):
+            if re.search(r"ghp_[A-Za-z0-9]{36}", line):
+                found.append(f"{label}: gitleaks github-pat in {file.relative_to(path).as_posix()}:{number}")
+    return found
+
+
+def seed(full: bool) -> Path:
+    """A bare repository holding the site on master: this tree's code, templates and static
+    files, with either the real records (full) or the three made-up ones."""
+    if full not in _seeds:
+        tree = room() / ("seed-full" if full else "seed-mini")
+        skip = shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc")
+        for name in ("templates", "static", "scripts", "tests"):
+            shutil.copytree(ROOT / name, tree / name, ignore=skip)
+        for name in ("build.py", "pyproject.toml", "wrangler.jsonc", ".gitignore"):
+            shutil.copy(ROOT / name, tree / name)
+        if full:
+            shutil.copytree(ROOT / "content", tree / "content", ignore=skip)
+        else:
+            (tree / "content" / "posts").mkdir(parents=True)
+            for name in ("home.yaml", "bridge-2.md"):
+                shutil.copy(ROOT / "content" / name, tree / "content" / name)
+            for slug, (author, published, title, body, more) in MINI_POSTS.items():
+                (tree / "content" / "posts" / f"{slug}.md").write_text(
+                    f'---\ntitle: "{title}"\nauthor: {author}\npublished: {published}\n'
+                    f'excerpt: "About {title.lower()}."\ntags: ["One"]\n{more}---\n{body}')
+        sh(["git", "init", "-q", "-b", "master"], cwd=tree)
+        sh(["git", "add", "--all"], cwd=tree)
+        sh([*GIT, "commit", "-q", "-m", "the site"], cwd=tree)
+        sh(["git", "clone", "-q", "--bare", str(tree), str(tree) + ".git"])
+        _seeds[full] = Path(str(tree) + ".git")
+    return _seeds[full]
+
+
+class Scratch:
+    """A whole publishing set-up in one temp folder: the remote, the publisher's clone, the inbox
+    with its two side folders, the deny list, the state file, a clock and two recorders."""
+
+    count = 0
+
+    def __init__(self, *, full: bool = False, gitleaks: Callable[[Path, str], list[str]] = stand_in_gitleaks,
+                 gate: Callable[[Path], list[str]] | None = None) -> None:
+        Scratch.count += 1
+        self.folder = room() / f"scratch-{Scratch.count}"
+        self.folder.mkdir()
+        self.origin = self.folder / "origin.git"
+        sh(["git", "clone", "-q", "--bare", str(seed(full)), str(self.origin)])
+        self.inbox = self.folder / "inbox"
+        self.inbox.mkdir()
+        self.folders = b2_publish.Folders(inbox=self.inbox, published=self.inbox / "published",
+                                          rejected=self.inbox / "rejected", lock=self.folder / "lock")
+        deny = self.folder / "deny-terms.txt"
+        deny.write_text("# made up\n" + "\n".join(DENY) + "\n")
+        self.said: list[str] = []          # what the chat would have been sent
+        self.logged: list[str] = []
+        self.clock = CLOCK
+        self.goes_live = True
+        self.pushes = True
+        self.gate = gate or (lambda tree: [])
+        self.settings = Settings(
+            site_dir=self.folder / "publisher", remote=str(self.origin), branch="master", site_url=SITE_URL,
+            deny_file=deny, state_file=self.folder / "state.json", chat=self.said.append,
+            push=self.push, wait_live=self.live, gate=lambda tree: self.gate(tree), gitleaks=gitleaks,
+            now=lambda: self.clock, log=self.logged.append,
+        )
+
+    # --- stand-ins for the outside world
+
+    def push(self, site_dir: Path, branch: str) -> None:
+        if not self.pushes:
+            raise RuntimeError("the remote did not take the push")
+        rel.git_push(site_dir, branch)
+
+    def live(self, url: str, needles: list[str]) -> bool:
+        """Instead of asking the web: build what the remote now holds and read the page there."""
+        if not self.goes_live:
+            return False
+        assert url.startswith(SITE_URL + "/blog/") and not url.endswith(".html"), url
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            rel.export(self.origin, "master", Path(tmp) / "tree")
+            rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+            page = Path(tmp) / "dist" / (url[len(SITE_URL) + 1:] + ".html")
+            return rel.wait_until_live(url, needles, limit=0, fetch=lambda _: (200, page.read_text()) if page.is_file() else (404, ""))
+
+    # --- what a check does
+
+    def drop(self, name: str, body: str = "A clean paragraph about checks.\n", *, title: str = "A New Essay",
+             date: str = TODAY, excerpt: str = "What the essay is about.", front: str = "") -> Path:
+        path = self.inbox / name
+        path.write_text(f'---\ntitle: "{title}"\ndate: {date}\ntags: [One, Two]\n'
+                        f'excerpt: "{excerpt}"\n{front}---\n\n{body}')
+        return path
+
+    def run(self, dry_run: bool = False) -> int:
+        return b2_publish.run(self.folders, self.settings, dry_run)
+
+    def change_master(self, files: dict[str, str | None], message: str = "a change on master") -> None:
+        """Someone else pushes to master: write (or, with None, delete) files there."""
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            sh(["git", "clone", "-q", str(self.origin), tmp])
+            for name, text in files.items():
+                path = Path(tmp) / name
+                if text is None:
+                    path.unlink()
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text)
+            sh(["git", "add", "--all"], cwd=Path(tmp))
+            sh([*GIT, "commit", "-q", "-m", message], cwd=Path(tmp))
+            sh(["git", "push", "-q", "origin", "HEAD:master"], cwd=Path(tmp))
+
+    # --- what a check reads
+
+    def on_master(self, name: str) -> str | None:
+        done = subprocess.run(["git", "-C", str(self.origin), "show", f"master:{name}"], capture_output=True, text=True)
+        return done.stdout if done.returncode == 0 else None
+
+    def record(self, slug: str) -> dict:
+        text = self.on_master(f"content/posts/{slug}.md")
+        assert text is not None, f"no record for {slug} on master"
+        return rel.yaml.safe_load(text.split("---\n", 2)[1])
+
+    def commits(self) -> int:
+        return int(sh(["git", "-C", str(self.origin), "rev-list", "--count", "master"]))
+
+    def head(self) -> str:
+        return sh(["git", "-C", str(self.origin), "rev-parse", "master"]).strip()
+
+    def last_commit(self) -> tuple[str, list[str]]:
+        out = sh(["git", "-C", str(self.origin), "show", "--format=%an <%ae>|%s", "--name-only", "master"]).strip().splitlines()
+        return out[0], [line for line in out[1:] if line]
+
+    def reasons(self, name: str) -> str:
+        path = self.folders.rejected / f"{Path(name).stem}.reason.txt"
+        return path.read_text() if path.is_file() else ""
+
+    def log_has(self, start: str) -> list[str]:
+        return [line for line in self.logged if line.startswith(start)]
+
+    def inbox_files(self) -> list[str]:
+        return sorted(p.name for p in self.inbox.iterdir() if p.is_file())
+
+
+def same(got, want, what: str) -> None:
+    assert got == want, f"{what}: got {got!r}, wanted {want!r}"
+
+
+# ---------------------------------------------------------------- the Bridge-2 door
+
+def author_is_set_by_the_door(make) -> None:
+    """Whatever the dropped file says about its author, the record says bridge-2 and the commit is Bridge-2's."""
+    s = make()
+    s.drop("a-new-essay.md", front="author: konrad\n")
+    same(s.run(), 0, "exit code")
+    record = s.record("a-new-essay")
+    same(record["author"], "bridge-2", "author in the record")
+    same(record.get("scanned"), True, "the record says it went through the scan")
+    same(s.last_commit(), ("Bridge-2 <bridge-2@konradodell.com>|Bridge-2 essay: A New Essay",
+                           ["content/posts/a-new-essay.md"]), "the commit")
+    same(s.said, ['[site-publisher] PUBLISHED "A New Essay" -> https://site.test/blog/a-new-essay (live). '
+                  "Source moved to output/publish/published/."], "the announcement")
+    same(s.log_has("PUBLISHED"), ["PUBLISHED a-new-essay.md -> https://site.test/blog/a-new-essay"], "the log line")
+    same(s.inbox_files(), [], "the inbox afterwards")
+    assert (s.folders.published / "a-new-essay.md").is_file(), "the source was not moved to published/"
+
+
+def his_slug_is_refused(make) -> None:
+    """A drop named after one of Konrad Odell's posts is rejected, and the reason names the rule."""
+    s = make()
+    before = s.head()
+    s.drop("his-post.md")
+    same(s.run(), 1, "exit code")
+    assert "belongs to a post by konrad" in s.reasons("his-post.md") and "never replaces a post of another author" in s.reasons("his-post.md"), s.reasons("his-post.md")
+    same(s.head(), before, "master")
+    assert s.said == ["[site-publisher] REJECTED his-post.md: 1 reason(s). Reasons in output/publish/rejected/his-post.reason.txt. "
+                      "Nothing was pushed. Fix and re-drop the file."], s.said
+    assert (s.folders.rejected / "his-post.md").is_file() and s.inbox_files() == []
+    # the same through the slug field of a file with another name
+    s.drop("innocent-name.md", front="slug: his-post\n")
+    same(s.run(), 1, "exit code")
+    assert "belongs to a post by konrad" in s.reasons("innocent-name.md")
+    same(s.head(), before, "master")
+
+
+def reserved_names_are_refused(make) -> None:
+    """A slug that is one of the site's own page, folder or file names is rejected."""
+    s = make()
+    before = s.head()
+    names = ["index", "blog", "bridge-2", "404", "feed", "sitemap", "site", "fonts", "favicon", "resume", "assets"]
+    for name in names:
+        s.drop(f"{name}.md")
+    same(s.run(), 1, "exit code")
+    for name in names:
+        assert "is a name the site itself uses" in s.reasons(f"{name}.md"), f"{name}: {s.reasons(name + '.md')!r}"
+    same(s.head(), before, "master")
+    same(len(s.said), len(names), "one REJECTED line each")
+    s.drop("og.md")   # the folder of share images; too short to be a slug at all
+    same(s.run(), 1, "exit code")
+    assert "must be lowercase-kebab" in s.reasons("og.md"), s.reasons("og.md")
+
+
+def again_and_the_same_is_skipped(make) -> None:
+    """A slug that is already Bridge-2's, dropped again with nothing that would change the site: no commit, no chat."""
+    s = make()
+    s.drop("a-new-essay.md")
+    s.run()
+    count, said = s.commits(), list(s.said)
+    s.drop("a-new-essay.md")
+    same(s.run(), 0, "exit code")
+    same(s.commits(), count, "commits on master")
+    same(s.said, said, "chat")
+    same(s.log_has("SKIP"), ["SKIP a-new-essay.md: /blog/a-new-essay is already published and would not change; not announced"], "log")
+    assert (s.folders.published / "a-new-essay.md").is_file() and s.inbox_files() == []
+    # an essay that was on the site before, as HTML, dropped as the Markdown that renders to the same page
+    s.drop("second-essay.md", "Some *words* through the publisher.\n", title="A Second Essay", date="2026-03-01",
+           excerpt="About a second essay.")
+    same(s.run(), 0, "exit code")
+    same(s.commits(), count, "commits on master")
+    same(len(s.log_has("SKIP")), 2, "SKIP lines")
+
+
+def again_and_revised_is_updated(make) -> None:
+    """A revision keeps `published`, gets `updated` from the door's clock, and is announced UPDATED, never PUBLISHED."""
+    s = make()
+    s.drop("a-new-essay.md")
+    s.run()
+    first = s.record("a-new-essay")
+    s.clock = CLOCK + dt.timedelta(days=2, hours=3)
+    s.drop("a-new-essay.md", "A corrected paragraph about checks.\n", front="author: konrad\n")
+    same(s.run(), 0, "exit code")
+    second = s.record("a-new-essay")
+    same(second["published"], first["published"], "published")
+    same(second["updated"], dt.datetime(2026, 12, 1, 19, 0, 0, tzinfo=dt.timezone.utc), "updated")
+    same(second["author"], "bridge-2", "author")
+    same(s.last_commit(), ("Bridge-2 <bridge-2@konradodell.com>|Bridge-2 essay update: A New Essay",
+                           ["content/posts/a-new-essay.md"]), "the commit")
+    same([line.split('"')[0] for line in s.said], ["[site-publisher] PUBLISHED ", "[site-publisher] UPDATED "], "chat")
+    assert "(in-place correction of the live post, live)" in s.said[1], s.said[1]
+    assert "A corrected paragraph" in s.on_master("content/posts/a-new-essay.md")
+
+
+def published_is_stamped_by_the_door(make) -> None:
+    """Today's date gets this moment in UTC. An earlier date gets 12:00 UTC on that date, moved past every
+    record already on it. The date a page shows stays the date the drop carries."""
+    utc = dt.timezone.utc
+    s = make()
+    s.drop("dated-today.md", front="published: 2020-01-01T00:00:00Z\n")
+    s.drop("dated-earlier.md", date="2026-03-01")           # two records are already on that date
+    s.drop("dated-alone.md", date="2026-05-05")
+    same(s.run(), 0, "exit code")
+    same(s.record("dated-today")["published"], dt.datetime(2026, 11, 29, 16, 0, 0, tzinfo=utc), "today")
+    same(s.record("dated-earlier")["published"], dt.datetime(2026, 3, 1, 12, 0, 2, tzinfo=utc), "an earlier day with two records")
+    same(s.record("dated-alone")["published"], dt.datetime(2026, 5, 5, 12, 0, 0, tzinfo=utc), "an earlier day with none")
+    # Evening on the host: UTC is already tomorrow. The stamp is still this moment and still shows the drop's date.
+    evening = dt.datetime(2026, 11, 29, 19, 30, 0, tzinfo=ZONE)
+    stamp = rel.stamp_published(dt.date(2026, 11, 29), evening, [dt.datetime(2026, 11, 29, 16, 0, 0, tzinfo=utc)])
+    same((stamp, stamp.date().isoformat()), (evening, TODAY), "evening stamp")
+    # Two on one day sort in the order they were published.
+    again = rel.stamp_published(dt.date(2026, 3, 1), CLOCK, [dt.datetime(2026, 3, 1, 12, 0, 0, tzinfo=utc),
+                                                                 dt.datetime(2026, 3, 1, 12, 0, 1, tzinfo=utc),
+                                                                 dt.datetime(2026, 3, 2, 12, 0, 9, tzinfo=utc)])
+    same(again, dt.datetime(2026, 3, 1, 12, 0, 2, tzinfo=utc), "the smallest offset after the day's records")
+
+
+def future_date_is_rejected(make) -> None:
+    """A drop dated after today on the host's clock is rejected."""
+    s = make()
+    s.drop("from-tomorrow.md", date="2026-11-30")
+    same(s.run(), 1, "exit code")
+    assert "frontmatter: frontmatter date 2026-11-30 is in the future" in s.reasons("from-tomorrow.md"), s.reasons("from-tomorrow.md")
+    same(s.commits(), 1, "commits on master")
+
+
+def missing_keys_and_bad_slugs_are_rejected(make) -> None:
+    """The front matter must have title, date and excerpt, and the slug must be lowercase-kebab."""
+    s = make()
+    (s.inbox / "no-title.md").write_text("---\ndate: 2026-11-29\nexcerpt: e\n---\nText.\n")
+    (s.inbox / "no-date.md").write_text("---\ntitle: t\nexcerpt: e\n---\nText.\n")
+    (s.inbox / "no-excerpt.md").write_text("---\ntitle: t\ndate: 2026-11-29\n---\nText.\n")
+    (s.inbox / "no-front-matter.md").write_text("Just text.\n")
+    s.drop("Bad_Slug.md")
+    s.drop("fine-name.md", front="slug: ../escape\n")
+    same(s.run(), 1, "exit code")
+    for name, reason in [("no-title", "frontmatter missing 'title'"), ("no-date", "frontmatter missing 'date'"),
+                         ("no-excerpt", "frontmatter missing 'excerpt'"), ("no-front-matter", "no YAML frontmatter"),
+                         ("Bad_Slug", "must be lowercase-kebab"), ("fine-name", "must be lowercase-kebab")]:
+        assert reason in s.reasons(name + ".md"), f"{name}: {s.reasons(name + '.md')!r}"
+    same(s.commits(), 1, "commits on master")
+
+
+def wiki_link_is_rejected(make) -> None:
+    """An Obsidian wiki-link never goes public."""
+    s = make()
+    s.drop("with-a-link.md", "See [[Some Vault Note]] for more.\n")
+    same(s.run(), 1, "exit code")
+    assert "markdown: wiki-link -> '[[Some Vault Note]]'" in s.reasons("with-a-link.md"), s.reasons("with-a-link.md")
+    same(s.commits(), 1, "commits on master")
+
+
+def source_scan_catches_what_it_caught_before(make) -> None:
+    """Known-nonzero: a planted phone number, email, LAN host, private address, street address, deny term,
+    wiki-link and token are each caught in the source; clean text is not."""
+    s = make()
+    bad = ("Call me at 469-555-0100 or mail hidden@example.org. Host tower.lan at 192.168.1.5. "
+           "Plantedname lives at 1512 Some Street Ln. See [[Some Vault Note]]. A token: " + token() + ".\n")
+    s.drop("planted.md", bad)
+    s.drop("clean.md", "A clean paragraph about certificate revocation and contact@konradodell.com.\n")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("planted.md")
+    kinds = {line.split(": ")[1].split(" ->")[0] for line in reasons.splitlines() if line.startswith("markdown: ")}
+    want = {"phone", "email", "lan-host", "private-ipv4", "street-address", "deny-term", "wiki-link"}
+    assert want <= kinds, f"pii kinds caught: {sorted(kinds)}"
+    assert "source: gitleaks" in reasons, "the token in the source was not caught"
+    assert s.record("clean")["author"] == "bridge-2" and s.reasons("clean.md") == "", "clean text was not published"
+
+
+def deny_term_across_a_line_break_is_caught(make) -> None:
+    """A name of two words is caught when a line break falls between them."""
+    s = make()
+    s.drop("wrapped.md", "A sentence that happens to end a line with Planted\nTwoword and goes on.\n")
+    same(s.run(), 1, "exit code")
+    assert "markdown: deny-term -> 'Planted Twoword'" in s.reasons("wrapped.md"), s.reasons("wrapped.md")
+
+
+def deny_term_only_in_the_title_is_caught_in_the_lists(make) -> None:
+    """A deny term that the source scan cannot see (a YAML escape spells it) reaches the home page, the
+    writing index and the feed through the title. The scan of what the build adds catches it there."""
+    s = make()
+    s.drop("spelled-out.md", title="About Planted\\u006eame")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("spelled-out.md")
+    assert "markdown:" not in reasons, f"the source scan saw it, so this check proves nothing: {reasons}"
+    for page in ("index.html", "blog.html", "bridge-2.html", "feed.xml", "blog/spelled-out.html"):
+        assert f"{page}: deny-term -> 'Plantedname'" in reasons, f"{page} not named in: {reasons}"
+    same(s.commits(), 1, "commits on master")
+    # the same through the excerpt, which reaches the feed and no list
+    s.drop("spelled-again.md", excerpt="It concerns Planted\\u006eame.")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("spelled-again.md")
+    assert "feed.xml: deny-term -> 'Plantedname'" in reasons and "markdown:" not in reasons, reasons
+    same(s.commits(), 1, "commits on master")
+
+
+def deny_term_in_an_old_page_does_not_block(make) -> None:
+    """A deny term already on the site, in a page the drop does not touch, does not block the drop."""
+    s = make()
+    assert "Plantedname" in s.on_master("content/posts/old-essay.md"), "the old essay lost its planted term"
+    s.drop("unrelated.md")
+    same(s.run(), 0, "exit code")
+    same(s.record("unrelated")["author"], "bridge-2", "author")
+    assert s.said and s.said[0].startswith("[site-publisher] PUBLISHED"), s.said
+    # control: the whole second build does carry the term, so a scan of all of it would have rejected
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        whole = rel.pii_scan((Path(tmp) / "dist/blog/old-essay.html").read_text(), DENY, "blog/old-essay.html")
+    assert whole == ["blog/old-essay.html: deny-term -> 'Plantedname'"], whole
+
+
+def a_page_outside_its_own_is_refused(make) -> None:
+    """An essay may add or change its own page, picture and image folder, and the lists of posts. If the
+    site is built so that an essay changes anything else, the essay is rejected."""
+    s = make()
+    page = s.on_master("templates/404.html")
+    s.change_master({"templates/404.html": page.replace("</h1>", " ({{ b2_count }})</h1>", 1)})
+    s.drop("reaches-too-far.md")
+    same(s.run(), 1, "exit code")
+    assert "would change files that are not its own page, picture or image folder, nor a list of posts: 404.html" \
+        in s.reasons("reaches-too-far.md"), s.reasons("reaches-too-far.md")
+    same(s.commits(), 2, "commits on master")
+    # another post's page may change in its list of other posts and nowhere else
+    s = make()
+    page = s.on_master("templates/post.html")
+    s.change_master({"templates/post.html": page.replace("<h1>{{ post.title }}</h1>", "<h1>{{ post.title }}</h1><!-- {{ b2_count }} -->", 1)})
+    s.drop("reaches-too-far.md")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("reaches-too-far.md")
+    assert "blog/old-essay.html" in reasons and "blog/his-post.html" in reasons and "nor a list of posts" in reasons, reasons
+
+
+def a_new_essay_changes_only_its_own_files_and_the_lists(make) -> None:
+    """On the real site, one more essay adds its page and its picture, and changes the five pages that list
+    posts and the list at the foot of every other Bridge-2 essay. Nothing else."""
+    s = make(full=True)
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        tree, first, second = Path(tmp) / "tree", Path(tmp) / "a", Path(tmp) / "b"
+        rel.export(s.origin, "master", tree)
+        rel.build_tree(tree, first)
+        others = sorted(p.stem for p in (tree / "content/posts").glob("*.md") if "author: bridge-2" in p.read_text())
+        (tree / "content/posts/one-more.md").write_text(
+            '---\ntitle: "One More"\nauthor: bridge-2\npublished: 2026-11-29T16:00:00Z\nexcerpt: "e"\ntags: []\nscanned: true\n---\nWords.\n')
+        rel.build_tree(tree, second)
+        changes = rel.compare(first, second)
+        same(changes.added, ["blog/one-more.html", "og/one-more.png"], "added")
+        same(changes.removed, [], "removed")
+        same(changes.changed, sorted([*rel.LISTS, *(f"blog/{slug}.html" for slug in others)]), "changed")
+        same(rel.outside_its_own(changes, "one-more", first, second), [], "outside its own")
+        for page in second.glob("blog/*.html"):
+            same(len(rel.OTHER_POSTS.findall(page.read_text())), 1, f"lists of other posts on {page.name}")
+
+
+def parked_when_master_does_not_build(make) -> None:
+    """When master alone does not build, the site is at fault: the drop stays in the inbox untouched,
+    nothing is rejected, Konrad is told once, and the exit code is not zero."""
+    s = make()
+    s.change_master({"content/posts/his-post.md": s.on_master("content/posts/his-post.md").replace("author: konrad", "author: someone")})
+    drop = s.drop("waiting.md")
+    before = drop.read_bytes()
+    same(s.run(), 1, "exit code")
+    same((s.inbox_files(), drop.read_bytes() == before), (["waiting.md"], True), "the inbox")
+    assert not s.folders.rejected.exists() and not s.folders.published.exists(), "something was moved"
+    same(len(s.said), 1, "chat lines")
+    assert s.said[0].startswith("[site-publisher] PARKED waiting.md: not published, and the essay is not at fault. Konrad: master at ") \
+        and "does not build" in s.said[0] and "author must be exactly konrad or bridge-2" in s.said[0], s.said[0]
+    assert "/tmp" not in s.said[0] and str(s.folder) not in s.said[0], "a scratch path in the message"
+    same(s.run(), 1, "exit code of the next run")
+    same(len(s.said), 1, "chat lines after the next run")
+    same(len(s.log_has("PARKED waiting.md")), 2, "PARKED log lines")
+    # master is repaired: the same drop goes out, and a later breakage is announced again
+    s.change_master({"content/posts/his-post.md": s.on_master("content/posts/his-post.md").replace("author: someone", "author: konrad")})
+    same(s.run(), 0, "exit code once master is repaired")
+    assert s.said[-1].startswith("[site-publisher] PUBLISHED"), s.said
+    same("parked" in rel.read_state(s.settings.state_file), False, "the parked mark")
+
+
+def parked_when_master_fails_the_gate(make) -> None:
+    """When the gate fails on master alone, the drop is parked, not rejected."""
+    s = make()
+    s.gate = lambda tree: ["FAILED tests/test_site.py::test_home_page_weighs_under_150_kb"]
+    drop = s.drop("waiting.md")
+    same(s.run(), 1, "exit code")
+    assert drop.is_file() and not s.folders.rejected.exists()
+    assert len(s.said) == 1 and "PARKED" in s.said[0] and "fails the gate: FAILED tests/test_site.py::test_home_page_weighs_under_150_kb" in s.said[0], s.said
+    same(s.commits(), 1, "commits on master")
+
+
+def gate_failure_with_the_essay_is_a_reject(make) -> None:
+    """When the gate passes on master and fails with the essay added, the essay is at fault."""
+    s = make()
+    s.gate = lambda tree: ["FAILED tests/test_site.py::test_every_internal_link_resolves"] if (tree / "content/posts/heavy.md").exists() else []
+    s.drop("heavy.md")
+    same(s.run(), 1, "exit code")
+    same(s.reasons("heavy.md"), "gate: FAILED tests/test_site.py::test_every_internal_link_resolves\n", "reason")
+    same(s.commits(), 1, "commits on master")
+
+
+def the_real_gate_runs_on_both_trees(make) -> None:
+    """With the real gate on the real site: master passes it, and an essay with a dead link fails it and is rejected."""
+    s = make(full=True, gate=rel.run_gate)
+    s.drop("dead-link.md", "A link to [a page that is not there](/no-such-page).\n")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("dead-link.md")
+    assert reasons.startswith("gate: FAILED tests/test_site.py::test_every_internal_link_resolves"), reasons
+    assert not s.log_has("PARKED"), s.logged
+
+
+def poem_wrapper_becomes_the_poem_class(make) -> None:
+    """The inline-styled poem wrapper the old site asked for becomes class="poem"; the log line says so."""
+    s = make()
+    poem = '<div style="white-space: pre-line; font-style: italic; line-height: 1.9;">\nA line\nand another\n</div>\n'
+    code = '\n```\n<div style="white-space: pre-line; font-style: italic; line-height: 1.9;">\n```\n'
+    s.drop("with-a-poem.md", "Before.\n\n" + poem + code)
+    same(s.run(), 0, "exit code")
+    body = s.on_master("content/posts/with-a-poem.md").split("---\n", 2)[2]
+    assert '<div class="poem">\nA line\nand another\n</div>' in body, body
+    same(body.count("style="), 1, "the wrapper shown inside a code block is left as written")
+    same(s.log_has("PUBLISHED"), ['PUBLISHED with-a-poem.md -> https://site.test/blog/with-a-poem (mapped: 1 poem wrapper to class="poem")'], "log")
+
+
+def inline_style_and_script_are_rejected(make) -> None:
+    """Any other inline style, any script, and a file from another host are the drop's fault: rejected with the build's message."""
+    s = make()
+    s.drop("styled.md", '<p style="color: red">Red.</p>\n')
+    s.drop("styled-poem.md", '<div style="white-space: pre-line; color: red">\nA line\n</div>\n')
+    s.drop("scripted.md", "<script>alert(1)</script>\n")
+    s.drop("handler.md", '<p onclick="alert(1)">Words.</p>\n')
+    s.drop("hotlinked.md", '<img src="https://example.com/x.png" alt="x">\n')
+    same(s.run(), 1, "exit code")
+    for name, part in [("styled", "inline style attribute on <p>"), ("styled-poem", "inline style attribute on <div>"),
+                       ("scripted", "inline script"), ("handler", "inline event handler onclick"),
+                       ("hotlinked", "loads https://example.com/x.png, and img-src allows only 'self' data:")]:
+        reason = s.reasons(name + ".md")
+        assert reason.startswith(f"build: content/posts/{name}.md: blog/{name}.html would be blocked by the content policy") \
+            and part in reason, f"{name}: {reason!r}"
+    same(s.commits(), 1, "commits on master")
+
+
+def images_go_with_the_essay_and_only_images(make) -> None:
+    """A sibling folder named after the slug is published as the essay's image folder. Anything in it that
+    is not a picture, and any symbolic link, is refused."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    (s.inbox / "with-a-picture").mkdir()
+    (s.inbox / "with-a-picture" / "hero.png").write_bytes(png)
+    s.drop("with-a-picture.md", front="hero: hero.png\n")
+    same(s.run(), 0, "exit code")
+    same(s.last_commit()[1], ["content/posts/with-a-picture.md", "static/blog/with-a-picture/hero.png"], "files in the commit")
+    same(s.record("with-a-picture")["hero"], "hero.png", "hero")
+    assert (s.folders.published / "with-a-picture" / "hero.png").is_file() and not (s.inbox / "with-a-picture").exists()
+    for name, file, text in [("with-a-page", "extra.html", "<p>a page</p>"), ("with-a-script", "run.js", "alert(1)"),
+                             ("with-a-drawing", "art.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")]:
+        (s.inbox / name).mkdir()
+        (s.inbox / name / file).write_text(text)
+        s.drop(f"{name}.md")
+    (s.inbox / "with-a-link").mkdir()
+    (s.inbox / "with-a-link" / "secret.png").symlink_to(s.settings.deny_file)
+    s.drop("with-a-link.md")
+    same(s.run(), 1, "exit code")
+    for name, part in [("with-a-page", "extra.html is not a picture"), ("with-a-script", "run.js is not a picture"),
+                       ("with-a-drawing", "art.svg is not a picture"), ("with-a-link", "secret.png is a symbolic link")]:
+        assert part in s.reasons(name + ".md"), f"{name}: {s.reasons(name + '.md')!r}"
+    same(s.commits(), 2, "commits on master")
+
+
+def a_symbolic_link_is_never_read(make) -> None:
+    """A drop that is a symbolic link is rejected without being read."""
+    s = make()
+    target = s.folder / "elsewhere.md"
+    target.write_text('---\ntitle: "T"\ndate: 2026-11-29\nexcerpt: "e"\n---\nWords.\n')
+    (s.inbox / "linked.md").symlink_to(target)
+    same(s.run(), 1, "exit code")
+    assert "symbolic link is never read" in s.reasons("linked.md"), s.reasons("linked.md")
+    assert target.is_file() and s.commits() == 1
+
+
+def a_leftover_in_dist_cannot_ride(make) -> None:
+    """dist/ is git-ignored, so git clean leaves it. A file left there, and the page of a rejected drop,
+    are in neither build of the next run and not in what it publishes."""
+    s = make()
+    s.drop("rejected-first.md", "See [[A Vault Note]].\n")
+    s.drop("styled-first.md", '<p style="color: red">Red.</p>\n')
+    same(s.run(), 1, "exit code")
+    site = s.settings.site_dir
+    (site / "dist" / "blog").mkdir(parents=True, exist_ok=True)
+    (site / "dist" / "blog" / "left-over.html").write_text("<p>from a rejected drop</p>")
+    (site / "dist" / "blog" / "styled-first.html").write_text("<p>from a rejected drop</p>")
+    same(sh(["git", "status", "--porcelain"], cwd=site), "", "git sees nothing in the ignored folder")
+    s.drop("good-next.md")
+    same(s.run(), 0, "exit code")
+    same(s.last_commit()[1], ["content/posts/good-next.md"], "files in the commit")
+    assert (site / "dist" / "blog" / "left-over.html").is_file(), "the publisher's clean removed an ignored file; the check proves nothing"
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        assert not (Path(tmp) / "tree" / "dist").exists(), "dist/ reached master"
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        built = sorted(p.name for p in (Path(tmp) / "dist" / "blog").glob("*.html"))
+        same(built, ["good-next.html", "his-post.html", "old-essay.html", "second-essay.html"], "post pages in a build of master")
+        # and the build itself starts from an empty folder
+        (Path(tmp) / "dist" / "blog" / "left-over.html").write_text("old")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        assert not (Path(tmp) / "dist" / "blog" / "left-over.html").exists(), "the build kept a file that was in its output folder"
+
+
+def pushed_and_not_live_is_said_as_that(make) -> None:
+    """If the page does not answer in time, the chat says "pushed, not live yet" with the commit, the exit
+    code is not zero, and nothing claims PUBLISHED. The next run that sees it live announces it once."""
+    s = make()
+    s.goes_live = False
+    drop = s.drop("slow-to-appear.md")
+    same(s.run(), 1, "exit code")
+    commit = s.head()
+    same(s.last_commit()[1], ["content/posts/slow-to-appear.md"], "it was pushed")
+    same(len(s.said), 1, "chat lines")
+    assert s.said[0].startswith(f'[site-publisher] PUSHED "A New Essay": pushed, not live yet. Commit {commit[:7]}.'), s.said[0]
+    assert "PUBLISHED" not in s.said[0].replace("not announced as PUBLISHED", ""), s.said[0]
+    assert not s.log_has("PUBLISHED") and drop.is_file() and not s.folders.published.exists()
+    same(s.run(), 1, "exit code while still not live")
+    same((len(s.said), s.head()), (1, commit), "nothing new is said or pushed")
+    s.goes_live = True
+    same(s.run(), 0, "exit code once live")
+    same(s.said[1:], ['[site-publisher] PUBLISHED "A New Essay" -> https://site.test/blog/slow-to-appear (live). '
+                      "Source moved to output/publish/published/."], "the announcement")
+    same(s.head(), commit, "master")
+    assert (s.folders.published / "slow-to-appear.md").is_file() and s.inbox_files() == []
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "what is still waiting")
+
+
+def wait_until_live_reads_the_page(make) -> None:
+    """Live means: the address answers 200 after redirects, with the title and this release's time in it."""
+    seen: list[str] = []
+    clock = iter(range(0, 10_000, 15))
+    pages = iter([(404, ""), (200, "<h1>Another title</h1>"), (200, "<h1>It&#39;s here</h1> 2026-11-29T16:00:00Z")])
+
+    def fetch(url: str) -> tuple[int, str]:
+        seen.append(url)
+        return next(pages)
+
+    live = rel.wait_until_live("https://site.test/blog/x", ["It's here", "2026-11-29T16:00:00Z"], fetch=fetch,
+                               sleep=lambda seconds: None, clock=lambda: next(clock))
+    same((live, seen), (True, ["https://site.test/blog/x?cb=1", "https://site.test/blog/x?cb=2", "https://site.test/blog/x?cb=3"]), "polling")
+    clock = iter(range(0, 10_000, 15))
+    tries: list[str] = []
+    never = rel.wait_until_live("https://site.test/blog/x", ["It's here"], fetch=lambda url: (tries.append(url), (200, "old page"))[1],
+                                sleep=lambda seconds: None, clock=lambda: next(clock))
+    same((never, len(tries)), (False, rel.LIVE_WAIT // rel.LIVE_EVERY), "gives up after ten minutes")
+
+
+def dry_run_leaves_no_trace(make) -> None:
+    """--dry-run does everything except commit, push, wait and announce, and leaves nothing behind."""
+    s = make()
+    good = s.drop("would-publish.md")
+    bad = s.drop("would-reject.md", "See [[A Vault Note]].\n")
+    s.run(dry_run=True)   # the first dry run makes the publisher's clone, as a first real run would
+
+    def seen() -> tuple:
+        site = s.settings.site_dir
+        return (s.inbox_files(), good.read_bytes(), bad.read_bytes(), s.folders.published.exists(), s.folders.rejected.exists(),
+                s.head(), s.commits(), list(s.said), s.settings.state_file.exists(),
+                sh(["git", "rev-parse", "HEAD"], cwd=site), sh(["git", "status", "--porcelain", "--ignored"], cwd=site))
+
+    before = seen()
+    s.logged.clear()
+    same(s.run(dry_run=True), 1, "exit code (one of the two would be rejected)")
+    same(seen(), before, "everything a run can touch")
+    same(s.log_has("DRY-RUN OK"), ["DRY-RUN OK would-publish.md -> /blog/would-publish (clean; not committed)"], "log")
+    same(s.log_has("REJECT"), ["REJECT would-reject.md: 1 reason(s)"], "log")
+    same(s.logged[0], "inbox: 2 file(s) (dry-run)", "first log line")
+
+
+def one_run_at_a_time(make) -> None:
+    """A second run while one holds the lock does nothing and exits 0."""
+    import fcntl
+    s = make()
+    s.drop("a-new-essay.md")
+    with s.folders.lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        same(s.run(), 0, "exit code")
+    same((s.logged, s.inbox_files(), s.commits()), (["another run holds the lock; exiting"], ["a-new-essay.md"], 1), "nothing happened")
+
+
+def a_failed_push_parks(make) -> None:
+    """When the push fails the essay is not at fault: nothing is rejected, the clone is put back, and the next run tries again."""
+    s = make()
+    s.pushes = False
+    drop = s.drop("a-new-essay.md")
+    same(s.run(), 1, "exit code")
+    assert drop.is_file() and not s.folders.rejected.exists(), "the drop was moved"
+    assert len(s.said) == 1 and "PARKED" in s.said[0] and "commit or push failed, nothing is published" in s.said[0], s.said
+    site = s.settings.site_dir
+    same((sh(["git", "rev-parse", "HEAD"], cwd=site).strip(), sh(["git", "status", "--porcelain"], cwd=site)), (s.head(), ""), "the clone")
+    s.pushes = True
+    same(s.run(), 0, "exit code of the next run")
+    assert s.said[-1].startswith("[site-publisher] PUBLISHED"), s.said
+
+
+def the_commit_holds_only_the_posts_files(make) -> None:
+    """Whatever else is lying in the checkout, the commit adds the record and the image folder and nothing more."""
+    s = make()
+    b2_publish.ensure_site_checkout(s.settings)
+    site = s.settings.site_dir
+    (site / "notes.txt").write_text("not part of any post\n")
+    source = rel.Source(name="a-new-essay.md", slug="a-new-essay", title="A New Essay", excerpt="e", tags=[],
+                        date=dt.date(2026, 11, 29), hero=None, body="Words.\n")
+    outcome = rel.release(source, b2_publish.DOOR, s.settings)
+    same(outcome.kind, "published", "outcome")
+    same(s.last_commit()[1], ["content/posts/a-new-essay.md"], "files in the commit")
+    same(sh(["git", "status", "--porcelain"], cwd=site), "?? notes.txt\n", "the checkout afterwards")
+
+
+def the_publisher_must_be_the_code_on_master(make) -> None:
+    """A publisher whose own code is not the code on master does not publish with it."""
+    s = make()
+    s.change_master({"scripts/release.py": s.on_master("scripts/release.py") + "\n# a later version\n"})
+    drop = s.drop("a-new-essay.md")
+    same(s.run(), 1, "exit code")
+    assert drop.is_file() and "PARKED" in s.said[0] and "this publisher is not the code on master: scripts/release.py differs" in s.said[0], s.said
+    same(s.commits(), 2, "commits on master")
+
+
+def gitleaks_reads_what_the_build_adds(make) -> None:
+    """With the scan of the source silenced, a token is still caught by the scan of what the second build adds."""
+    s = make()
+    secret = token()
+    calls: list[str] = []
+    inner = s.settings.gitleaks
+
+    def only_built(path: Path, label: str) -> list[str]:
+        calls.append(label)
+        return inner(path, label) if label == "built" else []
+
+    s.settings.gitleaks = only_built
+    s.drop("carries-a-token.md", f"The key is {secret} and that is all.\n")
+    same(s.run(), 1, "exit code")
+    reasons = s.reasons("carries-a-token.md")
+    assert "built: gitleaks" in reasons and "blog/carries-a-token.html" in reasons, reasons
+    assert secret not in reasons, "the reason file repeats the secret"
+    same(calls, ["source", "built"], "scans run")
+    same(s.commits(), 1, "commits on master")
+
+
+BRIDGE_2_CHECKS: list[Callable] = [
+    author_is_set_by_the_door,
+    his_slug_is_refused,
+    reserved_names_are_refused,
+    again_and_the_same_is_skipped,
+    again_and_revised_is_updated,
+    published_is_stamped_by_the_door,
+    future_date_is_rejected,
+    missing_keys_and_bad_slugs_are_rejected,
+    wiki_link_is_rejected,
+    source_scan_catches_what_it_caught_before,
+    deny_term_across_a_line_break_is_caught,
+    deny_term_only_in_the_title_is_caught_in_the_lists,
+    deny_term_in_an_old_page_does_not_block,
+    a_page_outside_its_own_is_refused,
+    a_new_essay_changes_only_its_own_files_and_the_lists,
+    parked_when_master_does_not_build,
+    parked_when_master_fails_the_gate,
+    gate_failure_with_the_essay_is_a_reject,
+    the_real_gate_runs_on_both_trees,
+    poem_wrapper_becomes_the_poem_class,
+    inline_style_and_script_are_rejected,
+    images_go_with_the_essay_and_only_images,
+    a_symbolic_link_is_never_read,
+    a_leftover_in_dist_cannot_ride,
+    pushed_and_not_live_is_said_as_that,
+    wait_until_live_reads_the_page,
+    dry_run_leaves_no_trace,
+    one_run_at_a_time,
+    a_failed_push_parks,
+    the_commit_holds_only_the_posts_files,
+    the_publisher_must_be_the_code_on_master,
+    gitleaks_reads_what_the_build_adds,
+]
+CHECKS = list(BRIDGE_2_CHECKS)
+
+
+def selftest() -> int:
+    """Every check, with the real gitleaks. Prints one line each and the count."""
+    failed = 0
+    for check in CHECKS:
+        try:
+            check(lambda **how: Scratch(gitleaks=rel.gitleaks_scan, **how))
+        except Exception as error:
+            failed += 1
+            print(f"FAIL  {check.__name__}: {type(error).__name__}: {error}")
+        else:
+            print(f"PASS  {check.__name__}")
+    print(f"{len(CHECKS) - failed} of {len(CHECKS)} checks passed -> {'PASS' if not failed else 'FAIL'}")
+    return 1 if failed else 0

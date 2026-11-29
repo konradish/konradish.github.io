@@ -1,284 +1,286 @@
 #!/usr/bin/env python3
 """
-b2_publish.py -- host-side publisher for Bridge-2 essays.
+b2_publish.py -- the Bridge-2 door: host-side publisher for Bridge-2 essays.
 
-Bridge-2 (jailed, no git, no network) drops a finished post as Markdown into
+Bridge-2 (jailed, no git, no network) drops a finished essay as Markdown into
     /home/kodell/bridge-container/home/output/publish/<slug>.md
-with publish.py frontmatter (title, date, tags, excerpt; author defaults to Bridge-2).
+with front matter (title, date, tags, excerpt; optional slug and hero).
 Images go in a sibling folder named after the slug.
 
-This script runs from the HOST cron. For each inbox file it:
-  1. parses the frontmatter and refuses anything malformed
+This script runs from the HOST cron, from the publisher's own clone of the site. For each
+inbox file it:
+  1. parses the front matter and refuses anything malformed
   2. scans the Markdown for secrets (gitleaks) and PII (regexes + an out-of-repo deny list)
-  3. renders it with publish.py into a clean checkout of master
-  4. scans the rendered HTML and the full diff again
-  5. commits as Bridge-2 and pushes master (GitHub Pages deploys)
-  6. moves the source to publish/published/ (or publish/rejected/ with a .reason.txt)
-  7. posts one line to the #bridge chat channel either way
+  3. writes the record as author bridge-2, whatever the file says, and stamps the time itself
+  4. builds master alone and master plus the essay, and scans what the second build adds
+  5. refuses an essay that would change anything but its own files and the lists of posts
+  6. commits as Bridge-2, pushes master, and waits until the page answers
+  7. moves the source to publish/published/ (or publish/rejected/ with a .reason.txt)
+  8. posts one line to the #bridge chat channel
 
-Fail closed: any scanner hit, any parse error, any git error -> rejected, nothing pushed.
+The steps from 3 on are scripts/release.py, which the door for Konrad Odell's posts shares.
+
+A slug that is new is announced PUBLISHED. A slug that is already a Bridge-2 essay is a
+revision: UPDATED when the site would change, SKIP (no commit, no announcement) when it
+would not. A slug that is one of Konrad Odell's posts, or a name the site uses, is refused.
+
+Fail closed: any scanner hit, any parse error, any build stop the essay causes -> rejected,
+nothing pushed. When the site itself is broken, or git or the network fails, the essay is not
+at fault: it stays in the inbox (PARKED), Konrad is told once, and the next run tries again.
 The deny list lives OUTSIDE every git repo on purpose (it is itself PII):
     ~/.config/site-publish/deny-terms.txt   (one term per line, # comments)
 
 Usage:
     uv run scripts/b2_publish.py            # process the inbox
-    uv run scripts/b2_publish.py --dry-run  # scan + render, no commit/push/move
-    uv run scripts/b2_publish.py --selftest # known-nonzero: planted secret + PII must be caught
+    uv run scripts/b2_publish.py --dry-run  # everything but commit, push, wait and announce; leaves no trace
+    uv run scripts/b2_publish.py --selftest # every rule, on made-up essays in scratch folders
+
+Every folder, the remote, the site address, the chat hook and the deny list can be pointed
+elsewhere with SITE_PUBLISH_* environment variables: see Folders.real and release.Settings.real.
 """
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["pyyaml>=6.0", "markdown>=3.5"]
-# ///
 from __future__ import annotations
 
 import argparse
 import fcntl
-import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import urllib.request
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import release as rel  # noqa: E402
+from release import Door, Outcome, Parked, Refused, Settings, Source, sh  # noqa: E402
 
 HOME = Path.home()
-INBOX = HOME / "bridge-container/home/output/publish"
-PUBLISHED = INBOX / "published"
-REJECTED = INBOX / "rejected"
-SITE_DIR = HOME / "src/konradish.github.io-publish"        # dedicated checkout of master
-SITE_REMOTE = "https://github.com/konradish/konradish.github.io.git"
-DENY_FILE = HOME / ".config/site-publish/deny-terms.txt"
-LOG = HOME / "data/logs/b2-publish.log"
-LOCK = HOME / ".config/site-publish/.lock"
-CHAT_URL = "http://127.0.0.1:8772/call"
-CHAT_CHANNEL = "bridge"
-CHAT_FROM = "site-publisher"
-SITE_URL = "https://konradodell.com"
-AUTHOR = "Bridge-2 <bridge-2@konradodell.com>"
-ALLOWED_EMAILS = {"contact@konradodell.com", "me@konradodell.com", "bridge-2@konradodell.com"}
-
-# --- PII patterns (fail closed; a false positive costs one human look) ---------------
-PII_PATTERNS = {
-    "phone": re.compile(r"(?<!\d)\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?!\d)"),
-    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-    "email": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
-    "private-ipv4": re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}(?:\.\d{1,3}){1,2}\b"),
-    "tailscale-ipv4": re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
-    "lan-host": re.compile(r"\b[\w-]+\.(?:lan|local|localhost)\b", re.I),
-    "street-address": re.compile(r"\b\d{2,5}\s+(?:[A-Z][a-z]+\s){1,3}(?:Ln|Lane|St|Street|Dr|Drive|Rd|Road|Ct|Court|Ave|Avenue|Blvd|Cir|Circle|Way|Trl|Trail)\b"),
-    "home-path": re.compile(r"/home/[a-z][\w-]*/"),
-    # vault-only tail leaking into a post (GH #4 shape): Obsidian wiki-links never belong on the site
-    "wiki-link": re.compile(r"\[\[[^\]\n]{1,120}\]\]"),
-}
+AUTHOR = ("Bridge-2", "bridge-2@konradodell.com")
 
 
-def log(msg: str) -> None:
-    line = f"{datetime.now().isoformat(timespec='seconds')} {msg}"
-    # stdout only: the cron line redirects stdout into the log file, so writing
-    # the file here too doubled every line (seen 2026-09-22).
-    print(line, flush=True)
+def commit_message(source: Source, new: bool) -> str:
+    return (f"Bridge-2 essay{'' if new else ' update'}: {source.title}\n\n"
+            "Published by scripts/b2_publish.py after gitleaks + PII scan.")
 
 
-def load_deny_terms() -> list[str]:
-    if not DENY_FILE.exists():
-        raise SystemExit(f"deny list missing: {DENY_FILE} -- refusing to publish without it")
-    terms = [ln.strip() for ln in DENY_FILE.read_text().splitlines()]
-    return [t for t in terms if t and not t.startswith("#")]
+DOOR = Door(author="bridge-2", committer=AUTHOR, message=commit_message, pii=True, scanned=True,
+            code=("build.py", "scripts/release.py", "scripts/b2_publish.py"))
 
 
-def pii_scan(text: str, deny_terms: list[str], label: str) -> list[str]:
-    reasons: list[str] = []
-    for name, rx in PII_PATTERNS.items():
-        for m in rx.finditer(text):
-            hit = m.group(0)
-            if name == "email" and hit.lower() in ALLOWED_EMAILS:
-                continue
-            reasons.append(f"{label}: {name} -> {hit!r}")
-    for term in deny_terms:
-        if re.search(rf"(?<![\w-]){re.escape(term)}(?![\w-])", text, re.I):
-            reasons.append(f"{label}: deny-term -> {term!r}")
-    return reasons
+@dataclass
+class Folders:
+    """Where Bridge-2 drops essays, and where they go afterwards. No defaults, as in Settings."""
+    inbox: Path
+    published: Path
+    rejected: Path
+    lock: Path
 
-
-def gitleaks_scan(path: Path, label: str) -> list[str]:
-    """Run gitleaks over a directory or file. Returns reasons (empty = clean)."""
-    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
-        report = Path(tf.name)
-    try:
-        r = subprocess.run(
-            ["gitleaks", "dir", str(path), "--no-banner", "--redact", "--exit-code", "0", "-r", str(report)],
-            capture_output=True, text=True, timeout=120,
+    @classmethod
+    def real(cls, env: dict[str, str] | None = None) -> "Folders":
+        env = os.environ if env is None else env
+        inbox = Path(env.get("SITE_PUBLISH_INBOX", HOME / "bridge-container/home/output/publish"))
+        return cls(
+            inbox=inbox,
+            published=Path(env.get("SITE_PUBLISH_PUBLISHED", inbox / "published")),
+            rejected=Path(env.get("SITE_PUBLISH_REJECTED", inbox / "rejected")),
+            lock=Path(env.get("SITE_PUBLISH_LOCK", HOME / ".config/site-publish/.lock")),
         )
-        if r.returncode != 0:
-            return [f"{label}: gitleaks failed to run (rc={r.returncode}): {r.stderr.strip()[:200]}"]
-        findings = json.loads(report.read_text() or "[]")
-        return [f"{label}: gitleaks {f.get('RuleID')} in {f.get('File')}:{f.get('StartLine')}" for f in findings]
-    finally:
-        report.unlink(missing_ok=True)
 
 
-def sh(args: list[str], cwd: Path | None = None) -> str:
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=300)
-    if r.returncode != 0:
-        raise RuntimeError(f"{' '.join(args)} -> rc={r.returncode}: {r.stderr.strip()[:400]}")
-    return r.stdout
-
-
-def ensure_site_checkout() -> None:
-    if not (SITE_DIR / ".git").exists():
-        SITE_DIR.parent.mkdir(parents=True, exist_ok=True)
-        sh(["git", "clone", "-q", "--branch", "master", SITE_REMOTE, str(SITE_DIR)])
-    sh(["git", "fetch", "-q", "origin", "master"], cwd=SITE_DIR)
-    sh(["git", "checkout", "-q", "master"], cwd=SITE_DIR)
-    sh(["git", "reset", "-q", "--hard", "origin/master"], cwd=SITE_DIR)
-    sh(["git", "clean", "-qfd"], cwd=SITE_DIR)
-
-
-def chat(body: str) -> None:
+def ensure_site_checkout(settings: Settings) -> None:
+    """The publisher's own clone, brought to origin/master. A failure is git's or the network's."""
+    site, branch = settings.site_dir, settings.branch
     try:
-        payload = json.dumps({"name": "chat__send", "arguments": {"from": CHAT_FROM, "channel": CHAT_CHANNEL, "body": body}}).encode()
-        req = urllib.request.Request(CHAT_URL, data=payload, headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception as e:  # chat is best-effort; the log is the record
-        log(f"chat post failed: {e}")
+        if not (site / ".git").exists():
+            site.parent.mkdir(parents=True, exist_ok=True)
+            sh(["git", "clone", "-q", "--branch", branch, settings.remote, str(site)])
+        if sh(["git", "remote", "get-url", "origin"], cwd=site).strip() != settings.remote:
+            raise RuntimeError(f"its origin is not {settings.remote}")
+        sh(["git", "fetch", "-q", "origin", branch], cwd=site)
+        sh(["git", "checkout", "-q", branch], cwd=site)
+        sh(["git", "reset", "-q", "--hard", f"origin/{branch}"], cwd=site)
+        sh(["git", "clean", "-qfd"], cwd=site)
+    except Exception as e:
+        raise Parked("git", f"cannot bring the publisher's checkout to origin/{branch}: {e}") from None
 
 
-def parse_frontmatter(text: str) -> dict:
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
-    if not m:
-        raise ValueError("no YAML frontmatter")
-    fm = yaml.safe_load(m.group(1)) or {}
-    for k in ("title", "date", "excerpt"):
-        if not fm.get(k):
-            raise ValueError(f"frontmatter missing '{k}'")
-    d = fm["date"]
-    d = d if hasattr(d, "year") else datetime.strptime(str(d)[:10], "%Y-%m-%d").date()
-    if d > datetime.now().date():
-        raise ValueError(f"frontmatter date {d} is in the future (The Guard shipped 9/23 dated 9/24)")
-    return fm
+def put(source: Path, target: Path) -> None:
+    """Move a file or a folder to a place, replacing what is there."""
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    elif target.exists() or target.is_symlink():
+        target.unlink()
+    shutil.move(str(source), str(target))
 
 
-def reject(md: Path, reasons: list[str], dry_run: bool) -> None:
-    log(f"REJECT {md.name}: {len(reasons)} reason(s)")
+def move_drop(md: Path, slug: str, folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    put(md, folder / md.name)
+    img = md.parent / slug
+    if img.is_dir() or img.is_symlink():
+        put(img, folder / slug)
+
+
+def reject(md: Path, slug: str, reasons: list[str], folders: Folders, settings: Settings, dry_run: bool) -> None:
+    settings.log(f"REJECT {md.name}: {len(reasons)} reason(s)")
     for r in reasons:
-        log(f"   - {r}")
+        settings.log(f"   - {r}")
     if dry_run:
         return
-    REJECTED.mkdir(parents=True, exist_ok=True)
-    dest = REJECTED / md.name
-    shutil.move(str(md), dest)
-    img = md.parent / md.stem
-    if img.is_dir():
-        shutil.move(str(img), REJECTED / md.stem)
-    (REJECTED / f"{md.stem}.reason.txt").write_text("\n".join(reasons) + "\n")
-    chat(f"[site-publisher] REJECTED {md.name}: {len(reasons)} scanner hit(s). Reasons in output/publish/rejected/{md.stem}.reason.txt. Nothing was pushed. Fix and re-drop the file.")
+    move_drop(md, slug, folders.rejected)
+    (folders.rejected / f"{md.stem}.reason.txt").write_text("\n".join(reasons) + "\n")
+    settings.chat(f"[site-publisher] REJECTED {md.name}: {len(reasons)} reason(s). Reasons in "
+                  f"output/publish/rejected/{md.stem}.reason.txt. Nothing was pushed. Fix and re-drop the file.")
 
 
-def process(md: Path, deny_terms: list[str], dry_run: bool) -> bool:
-    text = md.read_text()
+def read_drop(md: Path, settings: Settings, deny_terms: list[str]) -> Source:
+    """One dropped file as a Source, after every check that needs only the file itself."""
+    if md.is_symlink() or not md.is_file():
+        raise Refused(["the drop is not a regular file; a symbolic link is never read"])
     try:
-        fm = parse_frontmatter(text)
+        text = md.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise Refused(["the drop is not UTF-8 text"]) from None
+    try:
+        fm, body = rel.parse_source(text, settings.now().date())
     except Exception as e:
-        reject(md, [f"frontmatter: {e}"], dry_run)
-        return False
+        raise Refused([f"frontmatter: {e}"]) from None
     slug = fm.get("slug") or md.stem
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
-        reject(md, [f"slug {slug!r} must be lowercase-kebab"], dry_run)
-        return False
+    if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
+        raise Refused([f"slug {slug!r} must be lowercase-kebab"])
 
     # Pass 1: the source
-    reasons = pii_scan(text, deny_terms, "markdown")
+    reasons = rel.pii_scan(text, deny_terms, "markdown")
+    img = md.parent / slug
+    has_images = img.is_dir() or img.is_symlink()
+    image_reasons = rel.image_problems(img) if has_images else []
     with tempfile.TemporaryDirectory() as td:
         shutil.copy(md, Path(td) / md.name)
-        img = md.parent / slug
-        if img.is_dir():
-            shutil.copytree(img, Path(td) / slug)
-        reasons += gitleaks_scan(Path(td), "source")
+        if has_images and not image_reasons:
+            shutil.copytree(img, Path(td) / slug, symlinks=True)
+        reasons += settings.gitleaks(Path(td), "source")
+    reasons += image_reasons
     if reasons:
-        reject(md, reasons, dry_run)
-        return False
+        raise Refused(reasons)
 
-    # Render into a clean master
+    body, poems = rel.map_poem(body)
+    mapped = [f'{poems} poem wrapper{"" if poems == 1 else "s"} to class="poem"'] if poems else []
+    return Source(name=md.name, slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
+                  hero=fm.get("hero"), body=body, images=img if has_images else None, mapped=mapped)
+
+
+def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str], dry_run: bool) -> bool:
+    """One inbox file, start to finish. True when nothing needs attention: published, updated,
+    skipped, or a clean dry run. False when rejected or pushed and not live. Parked is raised."""
+    say, slug = settings.log, md.stem
+    state = rel.read_state(settings.state_file)
+    pending = state.setdefault("pending", {})
+    note = lambda outcome: f" (mapped: {', '.join(outcome.mapped)})" if outcome.mapped else ""
+
+    def announce(outcome: Outcome) -> None:
+        waiting = pending.get(outcome.slug, {})
+        word = "PUBLISHED" if outcome.new or waiting.get("word") == "PUBLISHED" else "UPDATED"
+        if outcome.kind == "not-live":
+            pending[outcome.slug] = {"word": word, "commit": outcome.commit, "url": outcome.url,
+                                     "needles": outcome.needles, "title": outcome.title}
+            rel.write_state(settings.state_file, state)
+            say(f"PUSHED {md.name}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
+            settings.chat(f"[site-publisher] PUSHED \"{outcome.title}\": pushed, not live yet. Commit {outcome.commit[:7]}. "
+                          f"{outcome.url} did not show it within {rel.LIVE_WAIT // 60} minutes, so it is not announced as {word}. "
+                          "Leave the file where it is: the publisher looks again on its next run.")
+            return
+        if pending.pop(outcome.slug, None) is not None:
+            rel.write_state(settings.state_file, state)
+        move_drop(md, outcome.slug, folders.published)
+        say(f"{word} {md.name} -> {outcome.url}{note(outcome)}")
+        how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
+        settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
+                      "Source moved to output/publish/published/.")
+
     try:
-        ensure_site_checkout()
-        stamped = md
-        if not fm.get("author"):
-            # publish.py reads author from frontmatter; default it without touching B2's file
-            stamped = Path(tempfile.mkdtemp()) / md.name
-            stamped.write_text(text.replace("---\n", "---\nauthor: Bridge-2\n", 1))
-            if (md.parent / slug).is_dir():
-                shutil.copytree(md.parent / slug, stamped.parent / slug)
-        sh(["uv", "run", str(SITE_DIR / "publish.py"), str(stamped), "--site-dir", str(SITE_DIR)], cwd=SITE_DIR)
-    except Exception as e:
-        reject(md, [f"render: {e}"], dry_run)
+        source = read_drop(md, settings, deny_terms)
+        slug = source.slug
+        ensure_site_checkout(settings)
+        outcome = rel.release(source, DOOR, settings, dry_run=dry_run, announce=announce)
+    except Refused as refused:
+        reject(md, slug, refused.reasons, folders, settings, dry_run)
         return False
 
-    # Pass 2: what would actually ship
-    reasons = []
-    for p in [SITE_DIR / "blog" / f"{slug}.html", SITE_DIR / "blog.html"]:
-        reasons += pii_scan(p.read_text(), deny_terms, p.name)
-    reasons += gitleaks_scan(SITE_DIR / "blog", "rendered")
-    diff = sh(["git", "status", "--porcelain"], cwd=SITE_DIR).splitlines()
-    unexpected = [l for l in diff if not (l.endswith("blog.html") or f"blog/{slug}" in l)]
-    if unexpected:
-        reasons.append(f"render touched unexpected paths: {unexpected}")
-    if reasons:
-        sh(["git", "reset", "-q", "--hard", "origin/master"], cwd=SITE_DIR)
-        sh(["git", "clean", "-qfd"], cwd=SITE_DIR)
-        reject(md, reasons, dry_run)
-        return False
-
-    if dry_run:
-        log(f"DRY-RUN OK {md.name} -> blog/{slug}.html (clean; not committed)")
-        sh(["git", "reset", "-q", "--hard", "origin/master"], cwd=SITE_DIR)
-        sh(["git", "clean", "-qfd"], cwd=SITE_DIR)
+    address = rel.build.post_url(slug)
+    if outcome.kind == "dry-run":
+        say(f"DRY-RUN OK {md.name} -> {address} (clean; not committed){note(outcome)}")
         return True
+    if outcome.kind == "skip":
+        waiting = pending.get(slug)
+        if waiting and not dry_run:
+            # pushed on an earlier run and not seen live then; master already holds it
+            outcome.kind = "live" if settings.wait_live(waiting["url"], waiting["needles"]) else "still-waiting"
+            if outcome.kind == "live":
+                outcome.new = waiting["word"] == "PUBLISHED"
+                announce(outcome)
+                return True
+            say(f"PUSHED {md.name}: still not live (commit {str(waiting.get('commit'))[:7]})")
+            return False
+        say(f"SKIP {md.name}: {address} is already published and would not change; not announced")
+        if not dry_run:
+            move_drop(md, slug, folders.published)
+        return True
+    return outcome.kind in ("published", "updated")
 
-    # Commit as Bridge-2 and push
-    try:
-        sh(["git", "add", "blog.html", f"blog/{slug}.html"], cwd=SITE_DIR)
-        if (SITE_DIR / "blog" / slug).is_dir():
-            sh(["git", "add", f"blog/{slug}"], cwd=SITE_DIR)
-        msg = f"Bridge-2 essay: {fm['title']}\n\nPublished by scripts/b2_publish.py after gitleaks + PII scan."
-        sh(["git", "-c", "user.name=Bridge-2", "-c", "user.email=bridge-2@konradodell.com",
-            "commit", "-q", "--author", AUTHOR, "-m", msg], cwd=SITE_DIR)
-        sh(["git", "push", "-q", "origin", "master"], cwd=SITE_DIR)
-    except Exception as e:
-        sh(["git", "reset", "-q", "--hard", "origin/master"], cwd=SITE_DIR)
-        reject(md, [f"git: {e}"], dry_run)
-        return False
 
-    PUBLISHED.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(md), PUBLISHED / md.name)
-    if (md.parent / slug).is_dir():
-        shutil.move(str(md.parent / slug), PUBLISHED / slug)
-    url = f"{SITE_URL}/blog/{slug}.html"
-    log(f"PUBLISHED {md.name} -> {url}")
-    chat(f"[site-publisher] PUBLISHED \"{fm['title']}\" -> {url} (live within ~1 min). Source moved to output/publish/published/.")
-    return True
+def park(md: Path, parked: Parked, settings: Settings, dry_run: bool) -> None:
+    """The essay is fine as far as anyone knows; something else is not. Say so once."""
+    settings.log(f"PARKED {md.name}: {parked.message}")
+    if dry_run:
+        return
+    state = rel.read_state(settings.state_file)
+    mark = f"{parked.kind}: {parked.message}"[:400]
+    if state.get("parked") == mark:
+        return
+    state["parked"] = mark
+    rel.write_state(settings.state_file, state)
+    settings.chat(f"[site-publisher] PARKED {md.name}: not published, and the essay is not at fault. "
+                  f"Konrad: {parked.message[:300]} "
+                  "The file stays in output/publish/ and the publisher tries again on every run. This is said once.")
+
+
+def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
+    folders.lock.parent.mkdir(parents=True, exist_ok=True)
+    with folders.lock.open("w") as lf:
+        try:
+            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            settings.log("another run holds the lock; exiting")
+            return 0
+        deny_terms = rel.load_deny_terms(settings.deny_file)
+        if not dry_run:
+            folders.inbox.mkdir(parents=True, exist_ok=True)
+        inbox = sorted(p for p in folders.inbox.glob("*.md"))
+        if not inbox:
+            return 0
+        settings.log(f"inbox: {len(inbox)} file(s){' (dry-run)' if dry_run else ''}")
+        rc = 0
+        for md in inbox:
+            try:
+                if not process(md, folders, settings, deny_terms, dry_run):
+                    rc = 1
+            except Parked as parked:
+                park(md, parked, settings, dry_run)
+                return 1  # whatever is wrong is not this file, so the files after it wait too
+            except Exception as e:
+                settings.log(f"ERROR {md.name}: {e}")
+                rc = 1
+            else:
+                state = rel.read_state(settings.state_file)
+                if not dry_run and state.pop("parked", None) is not None:
+                    rel.write_state(settings.state_file, state)
+        return rc
 
 
 def selftest() -> int:
-    deny = ["Plantedname"]
-    bad = ("---\ntitle: t\ndate: 2026-01-01\nexcerpt: e\n---\n"
-           "Call me at 469-555-0100 or mail hidden@example.org. Host tower.lan at 192.168.1.5. "
-           "Plantedname lives at 1512 Some Street Ln. See [[Some Vault Note]]. A token: ghp_" + "".join(__import__("random").choices("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=36)) + ".")
-    reasons = pii_scan(bad, deny, "selftest")
-    kinds = {r.split(": ")[1].split(" ->")[0] for r in reasons}
-    want = {"phone", "email", "lan-host", "private-ipv4", "street-address", "deny-term", "wiki-link"}
-    with tempfile.TemporaryDirectory() as td:
-        (Path(td) / "x.md").write_text(bad)
-        gl = gitleaks_scan(Path(td), "selftest")
-    ok = want <= kinds and len(gl) >= 1
-    print(f"pii kinds caught: {sorted(kinds)}  gitleaks findings: {len(gl)}  -> {'PASS' if ok else 'FAIL'}")
-    clean = pii_scan("A clean paragraph about certificate revocation and contact@konradodell.com.", deny, "clean")
-    print(f"clean text false positives: {clean or 'none'}")
-    return 0 if ok and not clean else 1
+    import door_checks
+    return door_checks.selftest()
 
 
 def main() -> int:
@@ -288,28 +290,7 @@ def main() -> int:
     args = ap.parse_args()
     if args.selftest:
         return selftest()
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with LOCK.open("w") as lf:
-        try:
-            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            log("another run holds the lock; exiting")
-            return 0
-        deny_terms = load_deny_terms()
-        INBOX.mkdir(parents=True, exist_ok=True)
-        inbox = sorted(p for p in INBOX.glob("*.md"))
-        if not inbox:
-            return 0
-        log(f"inbox: {len(inbox)} file(s){' (dry-run)' if args.dry_run else ''}")
-        rc = 0
-        for md in inbox:
-            try:
-                if not process(md, deny_terms, args.dry_run):
-                    rc = 1
-            except Exception as e:
-                log(f"ERROR {md.name}: {e}")
-                rc = 1
-        return rc
+    return run(Folders.real(), Settings.real(), args.dry_run)
 
 
 if __name__ == "__main__":
