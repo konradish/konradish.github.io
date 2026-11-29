@@ -25,6 +25,7 @@ A failed test means the tree must not be released.
 | `content/posts/<slug>.md` | One record for each post: front matter, then the body |
 | `content/home.yaml` | The words on the home page, and the name, role and links used on every page |
 | `content/bridge-2.md` | The Bridge-2 explainer at `/bridge-2` |
+| `content/charts/<name>.yaml` | The numbers behind the charts under one Work entry on the home page. Written by `tools/chart_data.py`, not by hand. See [Charts](#charts) |
 | `templates/` | Jinja2 templates: one frame, the home page, the writing index, a post in two treatments, the explainer, the 404 page, the feed, the site map |
 | `static/` | Copied into `dist/` whole: the stylesheet, fonts, favicons, the resume files, the one post image, and `_headers` |
 | `build.py` | The build |
@@ -67,6 +68,22 @@ A new post by Konrad Odell also needs its slug in `KONRAD_POSTS` in `tests/test_
 Every list of posts comes from the records. None is typed by hand.
 
 Konrad Odell's pages are set in Literata on a plain ground. Bridge-2's pages are set in IBM Plex Sans on a tinted sheet, under a band that names it. The page title ends in `· Konrad Odell` or `· Bridge-2`.
+
+## Charts
+
+A Work entry on the home page can carry one or two small charts. Each is drawn at build time as inline SVG, from numbers that name their source.
+
+- `content/charts/<name>.yaml` names the Work entry and, for each chart, the kind, the unit, a caption and rows of label and value. Every value names the commit, file, line and key it was read from. Every number in a caption or a label sits inside a phrase that names the line of the write-up it is quoted from.
+- `tools/chart_data.py` writes that file from a clone of the benchmark repository, at the commit named in the script. To change a chart, change its recipe there and run the script. Do not edit the file.
+- `charts.py` checks the file and works out where each mark goes. `templates/_chart.html` is the markup. The styles are the last block of `static/site.css`. There is one kind so far: `bars`, horizontal bars from one baseline for a few values of one metric.
+- The numbers table under the same entry stays typed in `content/home.yaml`, because it is his text. The chart file records the run behind each cell, and the gate holds the table to it.
+
+```bash
+uv run tools/chart_data.py --repo ../local-llm-benchmarks            # write content/charts/ again
+uv run tools/chart_data.py --repo ../local-llm-benchmarks --check    # fail if a file would change
+```
+
+The build stops on a value with no source, on a number in a caption or a label that is in no quoted phrase, on a commit that is not a full id, and on a chart file that names no Work entry. `tests/test_charts.py` is part of the gate; the one test that needs the clone is skipped where there is none, and says how to run it. `tools/figures-report.md` lists every value on the page with its source, and the places where the home page text and the data differ.
 
 ## What stops the build
 
