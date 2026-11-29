@@ -237,11 +237,8 @@ def load_home(content: Path) -> dict:
             if "html" in note:
                 check_fields(path, note, {"html"})
             else:
-                check_fields(path, note, {"lead", "text"}, {"step", "text_after"})
-                if ("step" in note) != ("text_after" in note):
-                    raise BuildError(f"{path}: {item['name']}: step and text_after go together")
-            for name in ("html", "step"):
-                note.setdefault(name, None)
+                check_fields(path, note, {"lead", "text"})
+            note.setdefault("html", None)
         if "figures" in item:
             check_fields(path, item["figures"], {"lead", "caption", "columns", "rows"})
         for name in ("url", "figures"):

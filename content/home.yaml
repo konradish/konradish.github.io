@@ -43,13 +43,11 @@ work:
       and ran a 125B model on the 8 GB card."
     notes:
       - lead: "The part that mattered:"
-        text: one batch-size setting took prompt reading
-        # one result set out of the sentence so the two numbers line up: four cells a row
-        step:
-          - [from, about, "450", ""]
-          - [to, about, "1,090", tokens/s]
-        text_after: "with no loss in writing speed, and an f16 KV cache beat q8_0 by 20% at 64K context.
+        text: "one batch-size setting took prompt reading from about 450 to about 1,090 tokens/s
+          with no loss in writing speed, and an f16 KV cache beat q8_0 by 20% at 64K context.
           The usual knobs (CPU governor, thread count) did nothing"
+    # The charts under that sentence are not typed here. They are content/charts/local-llm-benchmarks.yaml,
+    # which tools/chart_data.py writes from the benchmark repository. The gate holds the table below to it too.
     figures:
       lead: "The numbers:"
       caption: "on the 8 GB card, tokens/s"

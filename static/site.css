@@ -190,9 +190,6 @@ h2+.work,h2+.list{margin-top:.9rem}
 .figs th,.figs td{font-weight:var(--w);text-align:left;padding:0;vertical-align:baseline}
 .figs tbody td,.figs thead th{text-align:right;padding-left:1.1em;width:1%;white-space:nowrap}
 .figs thead th{color:var(--soft)}
-/* one result, set out of his sentence so the two numbers line up */
-.step{display:grid;grid-template-columns:repeat(4,max-content);gap:0 .45em;margin:.3rem 0 .3rem 1.25em;font-size:1rem;line-height:1.45;font-variant-numeric:tabular-nums lining-nums}
-.step>:nth-child(4n+1),.step>:nth-child(4n+3){text-align:right}
 .earlier{margin-top:1.5rem}
 
 .foot{border-top:1px solid var(--rule);padding-block:1.1rem 1.6rem;font-size:.84rem;color:var(--soft)}
