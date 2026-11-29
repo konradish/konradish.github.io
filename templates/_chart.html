@@ -1,16 +1,20 @@
 {#- One chart from content/charts/. charts.py checked the numbers and worked out where each mark
     goes; this file is only the markup. The picture is one image to a screen reader: its title is
-    the caption and its description gives every label with its value. -#}
+    the caption and its description gives every label with its value. Lengths are in em of the
+    text and in percent of the width, so the drawing has no scale: see bars() in charts.py. -#}
 {%- macro chart(c) -%}
 <figure class="chart">
           <figcaption>{{ c.caption }} <a href="{{ c.data_url }}">Data</a></figcaption>
-          <svg viewBox="0 0 {{ c.width }} {{ c.height }}" width="{{ c.width }}" height="{{ c.height }}" role="img" aria-labelledby="{{ c.id }}-t {{ c.id }}-d">
+          <svg height="{{ c.height }}" role="img" aria-labelledby="{{ c.id }}-t {{ c.id }}-d">
             <title id="{{ c.id }}-t">{{ c.caption }}</title>
             <desc id="{{ c.id }}-d">{{ c.described }}</desc>
 {%- if c.kind == 'bars' %}
 {%- for mark in c.marks %}
-            <text y="{{ mark.baseline }}">{{ mark.label }}</text><path d="{{ mark.bar }}"/><text x="{{ mark.value_x }}" y="{{ mark.baseline }}">{{ mark.value }}</text>
+            <text y="{{ mark.baseline }}">{{ mark.label }}</text><text x="{{ mark.share }}" dx="{{ mark.value_dx }}" y="{{ mark.baseline }}">{{ mark.value }}</text>
 {%- endfor %}
+            <svg x="{{ c.start }}">
+{%- for mark in c.marks %}<rect x="{{ mark.bar_x }}" y="{{ mark.bar_y }}" width="{{ mark.share }}" height="{{ c.bar }}" rx="{{ c.end }}"/>
+{%- endfor %}</svg>
 {%- endif %}
           </svg>
         </figure>

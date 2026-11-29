@@ -43,13 +43,19 @@ def plain(words: str) -> str:
 
 
 def drawn(site, chart_id: str):
-    return site.pages["/"].find("svg", attrs={"aria-labelledby": re.compile(rf"^chart-{chart_id}-t ")}).find_parent("figure")
+    return site.pages["/"].find(id=f"chart-{chart_id}-t").find_parent("figure")
 
 
-def bar(path) -> tuple[float, float]:
-    """(where a bar starts, how long it is), read from the path the page draws."""
-    start, length, end = re.fullmatch(r"M(\S+) \S+h(\S+)a(\S+) .*z", path["d"]).groups()
-    return float(start), float(length) + float(end)
+def number(length: str, unit: str) -> float:
+    assert length.endswith(unit), f"{length} is not in {unit}"
+    return float(length.removesuffix(unit))
+
+
+def bars_of(svg) -> tuple[float, list[tuple[float, float]]]:
+    """What the page draws: where the bars start, in em, and for each bar (its share of the width
+    in percent, how far it is pulled left of the baseline in em). See bars() in charts.py."""
+    inner = svg.find("svg")
+    return number(inner["x"], "em"), [(number(r["width"], "%"), number(r["x"], "em")) for r in inner.find_all("rect")]
 
 
 # ---------------------------------------------------------------- the data
@@ -136,21 +142,51 @@ def test_the_values_on_the_page_are_the_values_in_the_data(site, path, chart):
 
 @pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
 def test_each_bar_is_as_long_as_its_value_says(site, path, chart):
-    """One baseline, and lengths in proportion: the longest bar is the largest value."""
-    bars = [bar(mark) for mark in drawn(site, chart["id"]).svg.find_all("path")]
+    """One baseline, and lengths in proportion at every width: the longest bar is the largest value."""
+    svg = drawn(site, chart["id"]).svg
+    start, bars = bars_of(svg)
     values = [row["value"] for row in chart["rows"]]
     assert len(bars) == len(values)
-    assert len({start for start, _ in bars}) == 1, "the bars do not start on one line"
-    longest = max(length for _, length in bars)
-    for (_, length), value in zip(bars, values):
-        assert length == pytest.approx(longest * value / max(values), abs=0.06), value
-    width = float(drawn(site, chart["id"]).svg["viewbox"].split()[2])
-    assert all(start + length < width for start, length in bars)
+    for (share, pull), value in zip(bars, values):
+        assert share == pytest.approx(100 * value / max(values), abs=0.001), value
+        assert pull < 0, "a bar that starts right of the baseline"
+    for column in (charts.NARROW, charts.WIDE, 2 * charts.WIDE):   # em of the chart's text
+        shows = [share / 100 * column + pull for share, pull in bars]
+        for length, value in zip(shows, values):
+            assert length == pytest.approx(max(shows) * value / max(values), abs=0.01), (column, value)
+        assert max(shows) >= charts.SHORTEST and start + max(shows) < column, column
+
+
+@pytest.mark.parametrize("path,chart", CHARTS, ids=lambda v: v["id"] if isinstance(v, dict) else v.name)
+def test_each_value_sits_at_the_tip_of_its_bar(site, path, chart):
+    """The value is placed by the same percent as its bar, one gap past the tip, at every width."""
+    svg = drawn(site, chart["id"]).svg
+    start, bars = bars_of(svg)
+    texts = svg.find_all("text", recursive=False)
+    labels, values = texts[0::2], texts[1::2]
+    assert len(labels) == len(values) == len(bars)
+    for label, value, (share, pull) in zip(labels, values, bars):
+        assert not label.get("x") and not label.get("dx"), "a label that does not start at the left edge"
+        assert number(value["x"], "%") == share
+        assert number(value["dx"], "em") == pytest.approx(start + charts.GAP + pull, abs=0.001)
+        assert label["y"] == value["y"]
+
+
+def test_a_chart_has_no_scale_of_its_own(site):
+    """No viewBox, and no length in px or bare units: the text is the notes' text at every width
+    and text size, and only the bars answer to the width."""
+    for figure in site.pages["/"].select("figure.chart"):
+        for tag in figure.find_all(["svg", "text", "rect"]):
+            assert not tag.get("viewbox"), tag.name
+            for name in ("x", "y", "dx", "width", "height", "rx"):
+                if tag.get(name):
+                    assert re.fullmatch(r"-?\d+(\.\d+)?(em|%)", tag[name]), f"<{tag.name} {name}={tag[name]}>"
+        assert figure.find_all(["path", "line", "circle", "g"]) == []
 
 
 def test_charts_under_one_entry_share_a_baseline(site):
     for path, data in DATA.items():
-        starts = {bar(mark)[0] for chart in data["charts"] for mark in drawn(site, chart["id"]).svg.find_all("path")}
+        starts = {bars_of(drawn(site, chart["id"]).svg)[0] for chart in data["charts"]}
         assert len(starts) == 1, path.name
 
 
@@ -193,7 +229,7 @@ def test_no_inline_style_or_script_in_a_chart_and_no_colour_of_its_own(site):
     assert css.count("/* Charts under a Work entry") == 1
     block = re.sub(r"/\*.*?\*/", "", css[css.index("/* Charts under a Work entry"):], flags=re.S)
     assert re.findall(r"#[0-9a-fA-F]{3,8}\b", block) == []
-    assert ".chart path{fill:var(--soft)}" in block and "fill:currentColor" in block
+    assert ".chart rect{fill:var(--soft)}" in block and "fill:currentColor" in block
     # the chart styles are one block at the end of the stylesheet, and every rule in it is a chart's
     selectors = [s.strip() for s in re.findall(r"([^{}]+)\{", block) if not s.strip().startswith("@")]
     assert selectors and all(s.startswith(".chart") for s in selectors), selectors

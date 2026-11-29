@@ -34,16 +34,18 @@ ID = re.compile(r"[a-z][a-z0-9-]{2,40}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
-# The drawing is 358 units across: the text column of a 390 px phone. site.css sets it 19.889rem
-# wide (358 / 18), so a unit is one pixel there, and the text in it is the size of the notes
-# around it at every root size.
-WIDTH = 358
-TYPE = 16            # .889rem at the phone's 18 px root
-ROW = 26             # one bar and its label
-BAR = 8
-END = 2              # the bar's far end is rounded by this much; the end on the baseline is square
-GAP = 8              # label to bar, and bar to value
-SHORTEST = 120       # the longest bar may not be shorter than this
+# The drawing has no scale of its own. Its text is the text of the notes around it (.889rem in
+# site.css), every length that belongs to the text is in em of that text, and only the bars are
+# in percent of the width. So a narrower column shortens the bars and nothing else, and a reader
+# who sets a larger text size gets larger labels and values, as in the notes.
+TYPE = 16            # px the labels are measured at; every length below is in em of the chart's text
+ROW = 1.625          # one bar and its label
+BAR = .5
+END = .125           # the bar's far end is rounded by this much; the end on the baseline is square
+GAP = .5             # label to bar, and bar to value
+NARROW = 18          # the text column of a 320 px phone: 288 px of 16 px text
+WIDE = 22.375        # the text column of a 390 px phone; site.css lets the drawing grow no wider
+SHORTEST = 7.5       # on the narrow column the longest bar may not be shorter than this
 SLACK = 1.04         # room for a fallback face, which sets a little wider
 FACE = "literata-latin-wght-normal.woff2"
 
@@ -160,32 +162,44 @@ class Ruler:
         except (OSError, ImportError, KeyError) as error:
             raise stop(f"static/fonts/{FACE}: cannot measure chart labels with it: {error}") from None
 
-    def __call__(self, words: str) -> int:
-        return math.ceil(self.font.getlength(words, features=["tnum", "lnum"]) * SLACK)
+    def __call__(self, words: str) -> float:
+        """In em of the chart's text."""
+        return math.ceil(self.font.getlength(words, features=["tnum", "lnum"]) * SLACK) / TYPE
 
 
-def bars(chart: dict, values: list[str], labels: int, ruler: Ruler, where: str, stop) -> dict:
+def em(length: float) -> str:
+    return f"{round(length, 4):g}em"
+
+
+def bars(chart: dict, values: list[str], labels: float, ruler: Ruler, where: str, stop) -> dict:
     """Horizontal bars from one baseline: a few values of one metric. The label sits left of
-    its bar and the value at its tip."""
+    its bar and the value at its tip.
+
+    The bars start `start` em in, and the longest ends where its value still fits: it is the
+    width less `taken` em. A bar for a share of the largest value is that share of it. No one
+    length says "a share of the width less so many em", so the bar is drawn in an inner drawing
+    that starts on the baseline: as wide as that share of the whole width, and pulled left by the
+    same share of `taken`. The inner drawing cuts off what falls left of the baseline, which also
+    leaves that end square. The value is placed the same way: a percent of the width and a shift in em."""
     start = labels + GAP
-    longest = WIDTH - start - GAP - max(ruler(value) for value in values)
-    if longest < SHORTEST:
-        raise stop(f"{where}: the labels leave {longest} units for the bars; shorten a label")
+    taken = start + GAP + max(ruler(value) for value in values)
+    if NARROW - taken < SHORTEST:
+        raise stop(f"{where}: on a 320 px phone the labels leave {em(NARROW - taken)} for the bars, "
+                   f"and they need {em(SHORTEST)}; shorten a label")
     top = max(row["value"] for row in chart["rows"])
     marks = []
     for index, (row, value) in enumerate(zip(chart["rows"], values)):
-        length = round(longest * row["value"] / top, 1)
-        end = min(END, length)
-        y = index * ROW + (ROW - BAR) / 2
+        share = row["value"] / top
         marks.append({
             "label": row["label"],
             "value": value,
-            "baseline": f"{index * ROW + ROW / 2 + 5.5:g}",   # centres the figures of a 16-unit line on the bar
-            "value_x": f"{start + length + GAP:g}",
-            "bar": f"M{start} {y:g}h{length - end:g}a{end} {end} 0 0 1 {end} {end}v{BAR - 2 * end:g}"
-                   f"a{end} {end} 0 0 1 -{end} {end}h-{length - end:g}z",
+            "baseline": em(index * ROW + ROW / 2 + 5.5 / TYPE),   # centres the figures on the bar
+            "share": f"{round(100 * share, 3):g}%",
+            "value_dx": em(start + GAP - share * taken),
+            "bar_x": em(-share * taken),
+            "bar_y": em(index * ROW + (ROW - BAR) / 2),
         })
-    return {"height": len(marks) * ROW, "marks": marks}
+    return {"height": em(len(marks) * ROW), "start": em(start), "bar": em(BAR), "end": em(END), "marks": marks}
 
 
 KINDS = {"bars": bars}
@@ -254,6 +268,5 @@ def attach(home: dict, content: Path, static: Path, stop) -> None:
                 "caption": chart["caption"],
                 "described": " ".join(f"{row['label']}: {value}." for row, value in zip(chart["rows"], values)),
                 "data_url": f"{found['repo']}/blob/{found['commit']}/{chart['data']}",
-                "width": WIDTH,
                 **KINDS[chart["kind"]](chart, values, labels, ruler, where, stop),
             })
