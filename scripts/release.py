@@ -1,0 +1,800 @@
+"""The release steps that the two publishing doors share.
+
+A door reads one post from wherever its author keeps it and hands it to release() as a
+Source. The doors differ in three things only: who the author is, where the source comes
+from, and whether a person looks at a preview first. Everything else is here, once:
+
+  1. export master into a scratch folder, build it and run the gate on it. A failure is
+     the site's fault, not the post's: Parked, and the source stays where it is
+  2. refuse a slug the site itself uses, and a slug that is a post of the other author
+  3. stamp the record: the door's author, and `published` (new) or `updated` (again)
+  4. build master plus the post into a second scratch folder
+  5. scan what the second build adds to the first, and refuse anything it adds or
+     changes outside the post's own files and the lists of posts
+  6. run the gate on the second tree. A failure now is the post's fault: Refused
+  7. commit the post's files only, push, wait until the page answers, announce
+
+Nothing is built from a work tree: both builds start from `git archive` of master, each
+into an empty folder, so a file left behind by an earlier run cannot be in either.
+
+Everything a release touches outside its scratch folders is a field of Settings, and no
+field has a default. Settings.real() is the one place the real values are written.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import build  # noqa: E402
+
+UTC = dt.timezone.utc
+HOME = Path.home()
+SITE_REMOTE = "https://github.com/konradish/konradish.github.io.git"
+CHAT_URL = "http://127.0.0.1:8772/call"
+CHAT_CHANNEL = "bridge"
+CHAT_FROM = "site-publisher"
+ALLOWED_EMAILS = {"contact@konradodell.com", "me@konradodell.com", "bridge-2@konradodell.com"}
+
+# --- PII patterns (fail closed; a false positive costs one human look) ---------------
+PII_PATTERNS = {
+    "phone": re.compile(r"(?<!\d)\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?!\d)"),
+    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    "email": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    "private-ipv4": re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}(?:\.\d{1,3}){1,2}\b"),
+    "tailscale-ipv4": re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
+    "lan-host": re.compile(r"\b[\w-]+\.(?:lan|local|localhost)\b", re.I),
+    "street-address": re.compile(r"\b\d{2,5}\s+(?:[A-Z][a-z]+\s){1,3}(?:Ln|Lane|St|Street|Dr|Drive|Rd|Road|Ct|Court|Ave|Avenue|Blvd|Cir|Circle|Way|Trl|Trail)\b"),
+    "home-path": re.compile(r"/home/[a-z][\w-]*/"),
+    # vault-only tail leaking into a post (GH #4 shape): Obsidian wiki-links never belong on the site
+    "wiki-link": re.compile(r"\[\[[^\]\n]{1,120}\]\]"),
+}
+
+# A line that is only an HTML comment with these two words ends the text a door may publish.
+BOUNDARY = re.compile(r"[ \t]*<!--(?:(?!-->).)*PUBLISH BOUNDARY(?:(?!-->).)*-->[ \t]*")
+
+# The pages that list posts. A post changes them; that is what they are for.
+LISTS = ("index.html", "blog.html", "bridge-2.html", "feed.xml", "sitemap.xml")
+# Every post page ends with a list of other posts by the same author. Outside this block a
+# post may not change another post's page. templates/post.html writes it; a gate test checks
+# that every post page has exactly one.
+OTHER_POSTS = re.compile(r'<nav class="after".*?</nav>', re.S)
+
+# The legacy wrapper the old site told authors to put around a poem.
+POEM_STYLE = {"white-space": "pre-line", "font-style": "italic", "line-height": "1.9"}
+POEM_TAG = re.compile(r'^( {0,3})<div\s+style="([^"]*)"\s*>')
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+
+IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
+IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}")
+
+# What a door runs for "the standing gate on a tree": the tree's own tests against its own
+# build. The tests of the doors themselves are left out (they would start the doors again),
+# and so is the one-time migration proof, which reads git history that an export does not have.
+GATE = ["-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not migration and not doors",
+        "--ignore=tests/test_migration.py"]
+
+LIVE_WAIT = 600   # seconds to wait for a pushed post to answer
+LIVE_EVERY = 15
+
+
+class Refused(Exception):
+    """The post is at fault. Nothing was committed. Each reason names what to fix."""
+
+    def __init__(self, reasons: list[str]) -> None:
+        super().__init__("; ".join(reasons))
+        self.reasons = list(reasons)
+
+
+class Parked(Exception):
+    """Something other than the post is at fault: the site on master, git, or the network.
+    The source stays where it is, and the next run tries again."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind, self.message = kind, message
+
+
+# ---------------------------------------------------------------- small tools
+
+def log(msg: str) -> None:
+    # stdout only: the cron line redirects stdout into the log file, so writing
+    # the file here too doubled every line (seen 2026-09-22).
+    print(f"{dt.datetime.now().isoformat(timespec='seconds')} {msg}", flush=True)
+
+
+def sh(args: list[str], cwd: Path | None = None) -> str:
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError(f"{' '.join(args)} -> rc={r.returncode}: {r.stderr.strip()[:400]}")
+    return r.stdout
+
+
+def load_deny_terms(path: Path) -> list[str]:
+    if not path.exists():
+        raise SystemExit(f"deny list missing: {path} -- refusing to publish without it")
+    terms = [ln.strip() for ln in path.read_text().splitlines()]
+    return [t for t in terms if t and not t.startswith("#")]
+
+
+def pii_scan(text: str, deny_terms: list[str], label: str) -> list[str]:
+    reasons: list[str] = []
+    for name, rx in PII_PATTERNS.items():
+        for m in rx.finditer(text):
+            hit = m.group(0)
+            if name == "email" and hit.lower() in ALLOWED_EMAILS:
+                continue
+            reasons.append(f"{label}: {name} -> {hit!r}")
+    # A name of two words can sit either side of a line break; read every run of space as one.
+    flat = " ".join(text.split())
+    for term in deny_terms:
+        if re.search(rf"(?<![\w-]){re.escape(' '.join(term.split()))}(?![\w-])", flat, re.I):
+            reasons.append(f"{label}: deny-term -> {term!r}")
+    return reasons
+
+
+def gitleaks_scan(path: Path, label: str) -> list[str]:
+    """Run gitleaks over a directory or file. Returns reasons (empty = clean)."""
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tf:
+        report = Path(tf.name)
+    try:
+        try:
+            r = subprocess.run(
+                ["gitleaks", "dir", str(path), "--no-banner", "--redact", "--exit-code", "0", "-r", str(report)],
+                capture_output=True, text=True, timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return [f"{label}: gitleaks failed to run: {e}"]
+        if r.returncode != 0:
+            return [f"{label}: gitleaks failed to run (rc={r.returncode}): {r.stderr.strip()[:200]}"]
+        findings = json.loads(report.read_text() or "[]")
+        # name the file inside the scanned folder; the folder itself is a scratch path
+        return [f"{label}: gitleaks {f.get('RuleID')} in {str(f.get('File', '')).replace(str(path) + '/', '')}:{f.get('StartLine')}"
+                for f in findings]
+    finally:
+        report.unlink(missing_ok=True)
+
+
+def chat_hook(address: str) -> Callable[[str], None]:
+    """Where announcements go. An http address is the chat server; `file:<path>` appends each
+    line to that file instead, which is how a run outside the tests is pointed at a recorder."""
+    if address.startswith("file:"):
+        record = Path(address[len("file:"):])
+
+        def note(body: str) -> None:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            with record.open("a", encoding="utf-8") as out:
+                out.write(body + "\n")
+        return note
+
+    def post(body: str) -> None:
+        try:
+            payload = json.dumps({"name": "chat__send", "arguments": {"from": CHAT_FROM, "channel": CHAT_CHANNEL, "body": body}}).encode()
+            req = urllib.request.Request(address, data=payload, headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception as e:  # chat is best-effort; the log is the record
+            log(f"chat post failed: {e}")
+    return post
+
+
+def git_push(site_dir: Path, branch: str) -> None:
+    sh(["git", "push", "-q", "origin", f"HEAD:{branch}"], cwd=site_dir)
+
+
+def fetch_page(url: str) -> tuple[int, str]:
+    """(status, body) after following redirects. 0 when nothing answered."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "site-publisher", "Accept": "text/html"})
+        with urllib.request.urlopen(req, timeout=20) as answer:
+            return answer.status, answer.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except Exception:
+        return 0, ""
+
+
+def wait_until_live(url: str, needles: list[str], *, limit: float = LIVE_WAIT, every: float = LIVE_EVERY,
+                    fetch: Callable[[str], tuple[int, str]] = fetch_page,
+                    sleep: Callable[[float], None] = time.sleep,
+                    clock: Callable[[], float] = time.monotonic) -> bool:
+    """True once the address answers 200 with every needle in its text; False after the limit."""
+    deadline = clock() + limit
+    attempt = 0
+    while True:
+        attempt += 1
+        status, text = fetch(f"{url}?cb={attempt}")
+        if status == 200 and all(needle in html.unescape(text) for needle in needles):
+            return True
+        if clock() >= deadline:
+            return False
+        sleep(every)
+
+
+def run_gate(tree: Path) -> list[str]:
+    """The standing gate on a tree. Empty when it passes, else what failed."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        r = subprocess.run([sys.executable, *GATE], cwd=tree, capture_output=True, text=True, timeout=900, env=env)
+    except subprocess.TimeoutExpired:
+        return ["the gate did not finish in 15 minutes"]
+    if r.returncode == 0:
+        return []
+    failed = [ln.replace(str(tree) + "/", "")[:300] for ln in r.stdout.splitlines() if ln.startswith(("FAILED ", "ERROR "))]
+    last = (r.stdout.strip().splitlines() or r.stderr.strip().splitlines() or ["no output"])[-1]
+    return failed[:10] or [f"pytest ended with code {r.returncode}: {last.replace(str(tree) + '/', '')[:300]}"]
+
+
+def read_state(path: Path) -> dict:
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------- settings
+
+@dataclass
+class Settings:
+    """Everything a release touches outside its scratch folders. No field has a default, so a
+    test, a dry run or a proof has to name every one and cannot reach a real folder by leaving
+    one out."""
+    site_dir: Path                                  # the checkout the door commits in
+    remote: str                                     # what that checkout's origin must be
+    branch: str
+    site_url: str
+    deny_file: Path
+    state_file: Path                                # what was parked or pushed and not yet seen live
+    chat: Callable[[str], None]
+    push: Callable[[Path, str], None]
+    wait_live: Callable[[str, list[str]], bool]
+    gate: Callable[[Path], list[str]]
+    gitleaks: Callable[[Path, str], list[str]]
+    now: Callable[[], dt.datetime]                  # the host's clock, with its time zone
+    log: Callable[[str], None]
+
+    @classmethod
+    def real(cls, env: dict[str, str] | None = None, **changes) -> "Settings":
+        """The values the publisher runs with. Each path, the remote, the site address and
+        the chat hook can be changed by an environment variable."""
+        env = os.environ if env is None else env
+        config = HOME / ".config/site-publish"
+        values = dict(
+            site_dir=Path(env.get("SITE_PUBLISH_SITE_DIR", HOME / "src/konradish.github.io-publish")),
+            remote=env.get("SITE_PUBLISH_REMOTE", SITE_REMOTE),
+            branch=env.get("SITE_PUBLISH_BRANCH", "master"),
+            site_url=env.get("SITE_PUBLISH_SITE_URL", build.SITE_URL),
+            deny_file=Path(env.get("SITE_PUBLISH_DENY_FILE", config / "deny-terms.txt")),
+            state_file=Path(env.get("SITE_PUBLISH_STATE_FILE", config / "state.json")),
+            chat=chat_hook(env.get("SITE_PUBLISH_CHAT_URL", CHAT_URL)),
+            push=git_push,
+            wait_live=wait_until_live,
+            gate=run_gate,
+            gitleaks=gitleaks_scan,
+            now=lambda: dt.datetime.now().astimezone(),
+            log=log,
+        )
+        values.update(changes)
+        return cls(**values)
+
+
+# ---------------------------------------------------------------- the source of a post
+
+@dataclass
+class Source:
+    """One post as a door read it. The door has not decided anything about the site yet."""
+    name: str                       # the file's name, for log lines
+    slug: str
+    title: str
+    excerpt: str
+    tags: list[str]
+    date: dt.date                   # the date the source carries; a new post shows it
+    hero: str | None
+    body: str
+    images: Path | None = None      # a folder of pictures for static/blog/<slug>/
+    mapped: list[str] = field(default_factory=list)   # what the door changed in the body, for the log line
+
+
+@dataclass
+class Door:
+    """What differs between the doors."""
+    author: str                                     # the record says this, whatever the source says
+    committer: tuple[str, str] | None               # (name, email) for the commit; None = the checkout's own
+    message: Callable[[Source, bool], str]          # the commit message, given the source and whether it is new
+    pii: bool                                       # scan what the post adds for personal data and deny terms
+    scanned: bool                                   # the record may say the post went through that scan
+    code: tuple[str, ...]                           # this door's own files, which must be the ones on master
+    extra: Callable[[Path, Source, bool], list[str]] | None = None   # other files the door writes; returns their paths
+
+
+@dataclass
+class Outcome:
+    kind: str                       # published, updated, skip, dry-run, preview or not-live
+    slug: str
+    title: str
+    url: str
+    new: bool
+    commit: str | None = None
+    needles: list[str] = field(default_factory=list)
+    changes: "Changes | None" = None
+    files: list[str] = field(default_factory=list)   # the source files the release wrote
+    mapped: list[str] = field(default_factory=list)
+
+
+def source_date(value: object) -> dt.date:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    return dt.datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+
+
+def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
+    """Front matter and body of a Markdown source in the drop format. Raises ValueError with
+    the reason when the front matter is missing, lacks a required key or is dated in the future."""
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
+    if not m:
+        raise ValueError("no YAML frontmatter")
+    fm = yaml.safe_load(m.group(1)) or {}
+    if not isinstance(fm, dict):
+        raise ValueError("frontmatter is not a list of keys")
+    for k in ("title", "date", "excerpt"):
+        if not fm.get(k):
+            raise ValueError(f"frontmatter missing '{k}'")
+    d = source_date(fm["date"])
+    if d > today:
+        raise ValueError(f"frontmatter date {d} is in the future (The Guard shipped 9/23 dated 9/24)")
+    for k in ("title", "excerpt"):
+        if isinstance(fm[k], (bool, list, dict)):
+            raise ValueError(f"frontmatter '{k}' must be text")
+        fm[k] = str(fm[k])
+    tags = fm.get("tags") or []
+    tags = [tags] if isinstance(tags, str) else tags
+    if not isinstance(tags, list) or any(isinstance(t, (list, dict)) for t in tags):
+        raise ValueError("frontmatter 'tags' must be a list of words")
+    fm["tags"] = [str(t) for t in tags]
+    fm["date"] = d
+    if fm.get("hero") is not None and not isinstance(fm["hero"], str):
+        raise ValueError("frontmatter 'hero' must be a file name")
+    return fm, text[m.end():]
+
+
+def cut_at_boundary(text: str) -> tuple[str, int]:
+    """The text above the publish boundary, and how many lines were left out (the boundary
+    line and everything after it). Without a boundary the text is returned whole."""
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if BOUNDARY.fullmatch(line.rstrip("\r\n")):
+            return "".join(lines[:index]), len(lines) - index
+    return text, 0
+
+
+def map_poem(body: str) -> tuple[str, int]:
+    """The one change a door makes to a body: the inline-styled poem wrapper the old site asked
+    for becomes the site's poem class, which has the same three declarations. The build refuses
+    every inline style, so any other one is left for it to refuse. Code blocks are not touched."""
+    out, fence, count = [], None, 0
+    for line in body.splitlines(keepends=True):
+        mark = FENCE.match(line)
+        if mark and fence is None:
+            fence = mark.group(1)[0]
+        elif mark and mark.group(1)[0] == fence and line.strip().strip(fence) == "":
+            fence = None
+        elif fence is None:
+            tag = POEM_TAG.match(line)
+            if tag:
+                declared = dict(
+                    (part.split(":", 1)[0].strip().lower(), part.split(":", 1)[1].strip().lower())
+                    for part in tag.group(2).split(";") if ":" in part
+                )
+                if declared == POEM_STYLE:
+                    line = f'{tag.group(1)}<div class="poem">' + line[tag.end():]
+                    count += 1
+        out.append(line)
+    return "".join(out), count
+
+
+def image_problems(folder: Path) -> list[str]:
+    """Why a folder of pictures cannot be published as it is. Only picture files go to the
+    site through a post: a page or a script in that folder would be served as one."""
+    problems = []
+    if folder.is_symlink():
+        return [f"image folder {folder.name}/ is a symbolic link"]
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder).as_posix()
+        if path.is_symlink():
+            problems.append(f"image folder: {rel} is a symbolic link")
+        elif path.is_dir():
+            if not IMAGE_NAME.fullmatch(path.name):
+                problems.append(f"image folder: the folder name {rel!r} must be letters, digits, dot, hyphen and underscore")
+        elif not path.is_file():
+            problems.append(f"image folder: {rel} is not a regular file")
+        elif path.suffix.lower() not in IMAGE_TYPES or not IMAGE_NAME.fullmatch(path.name):
+            problems.append(f"image folder: {rel} is not a picture this site publishes "
+                            f"(allowed: {' '.join(sorted(IMAGE_TYPES))}; names of letters, digits, dot, hyphen, underscore)")
+    return problems
+
+
+# ---------------------------------------------------------------- two builds and their difference
+
+def export(site_dir: Path, rev: str, dest: Path) -> None:
+    """The tree of one commit: no .git, and nothing a work tree has collected."""
+    done = subprocess.run(["git", "-C", str(site_dir), "archive", "--format=tar", rev], capture_output=True, timeout=300)
+    if done.returncode != 0:
+        raise RuntimeError(f"git archive {rev} -> rc={done.returncode}: {done.stderr.decode('utf-8', 'replace').strip()[:400]}")
+    dest.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
+        tar.extractall(dest, filter="data")
+
+
+def build_tree(tree: Path, out: Path) -> None:
+    """Build one exported tree into an empty folder. A stop is reported without the scratch path."""
+    try:
+        build.build(content=tree / "content", out=out, templates=tree / "templates", static=tree / "static")
+    except build.BuildError as error:
+        raise build.BuildError(str(error).replace(str(tree) + "/", "")) from None
+    except Exception as error:  # a broken template or a missing file: still a stopped build
+        raise build.BuildError(f"{type(error).__name__}: {str(error).replace(str(tree) + '/', '')}") from None
+
+
+@dataclass
+class Changes:
+    """What a second build has that a first does not, by file name inside dist/."""
+    added: list[str]
+    changed: list[str]
+    removed: list[str]
+
+    def __bool__(self) -> bool:
+        return bool(self.added or self.changed or self.removed)
+
+    def every(self) -> list[str]:
+        return self.added + self.changed + self.removed
+
+
+def files_in(folder: Path) -> set[str]:
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() or p.is_symlink()}
+
+
+def compare(first: Path, second: Path) -> Changes:
+    a, b = files_in(first), files_in(second)
+    changed = sorted(name for name in a & b if (first / name).read_bytes() != (second / name).read_bytes())
+    return Changes(sorted(b - a), changed, sorted(a - b))
+
+
+def as_text(path: Path) -> str | None:
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def what_is_added(first: Path, second: Path, changes: Changes, into: Path) -> dict[str, str]:
+    """Exactly what the second build adds to the first: a new file whole, and the lines of a
+    changed file that the first build's copy does not have. Returned as text by file name, and
+    written under the same names into `into` for a scanner that reads files. A file that is
+    not text is copied whole and left out of the returned text."""
+    added: dict[str, str] = {}
+    for name in changes.added + changes.changed:
+        target = into / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        new = as_text(second / name)
+        old = as_text(first / name) if name in changes.changed else ""
+        if new is None or old is None:
+            shutil.copyfile(second / name, target)
+            continue
+        if name in changes.changed:
+            had = Counter(old.splitlines())
+            lines = []
+            for line in new.splitlines():
+                if had[line] > 0:
+                    had[line] -= 1
+                else:
+                    lines.append(line)
+            new = "\n".join(lines) + "\n"
+        target.write_text(new, encoding="utf-8")
+        added[name] = new
+    return added
+
+
+def outside_its_own(changes: Changes, slug: str, first: Path, second: Path) -> list[str]:
+    """The files a post would add, change or remove that are not its to touch. Its own are its
+    page, its share image and its image folder. The pages that list posts change with it. On
+    another post's page only the list of other posts may change."""
+    own = {f"blog/{slug}.html", f"og/{slug}.png"}
+    outside = []
+    for name in changes.every():
+        if name in own or name.startswith(f"blog/{slug}/"):
+            continue
+        if name in changes.changed:
+            if name in LISTS:
+                continue
+            if re.fullmatch(r"blog/[^/]+\.html", name):
+                before, after = as_text(first / name), as_text(second / name)
+                if (before is not None and after is not None
+                        and len(OTHER_POSTS.findall(before)) == 1 == len(OTHER_POSTS.findall(after))
+                        and OTHER_POSTS.sub("", before) == OTHER_POSTS.sub("", after)):
+                    continue
+        outside.append(name)
+    return outside
+
+
+def reserved_names(dist: Path) -> set[str]:
+    """Every name at the top of the built site: its pages, folders and files, with and without
+    their extensions. A post with one of these as its slug would sit beside, or under, a page
+    of the same name."""
+    names = set()
+    for path in dist.iterdir():
+        names |= {path.name, path.name.split(".")[0]}
+    return names | {"index"}
+
+
+# ---------------------------------------------------------------- the record
+
+def now_stamp(now: dt.datetime, day: dt.date | None = None) -> dt.datetime:
+    """This moment, to the second, written so that the date it shows is the day meant: in UTC
+    when UTC is on that day, otherwise in the host's own zone."""
+    now = now.replace(microsecond=0)
+    day = day or now.date()
+    return now.astimezone(UTC) if now.astimezone(UTC).date() == day else now
+
+
+def stamp_published(day: dt.date, now: dt.datetime, taken: list[dt.datetime]) -> dt.datetime:
+    """When a new post was published, by the door's clock and never by hand. The date shown
+    stays the date the source carries: this moment when that date is today, otherwise that date
+    at 12:00 UTC. Either way it is moved to just after every record already on that date, so
+    the order of a day's posts is the order they were published in."""
+    if day in (now.date(), now.astimezone(UTC).date()):
+        stamp = now_stamp(now, day)
+    else:
+        stamp = dt.datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+    for other in sorted(t for t in taken if t.date() == day):
+        if other >= stamp:
+            stamp = other + dt.timedelta(seconds=1)
+    if stamp.date() != day:
+        raise Refused([f"date {day}: no second left on that day after the posts already published on it"])
+    return stamp
+
+
+def record_text(front: dict, body: str) -> str:
+    lines = ["---"]
+    for key, value in front.items():
+        if value is True:
+            lines.append(f"{key}: true")
+        elif isinstance(value, dt.datetime):
+            lines.append(f"{key}: {build.iso(value)}")
+        elif isinstance(value, list):
+            lines.append(f"{key}: [{', '.join(json.dumps(v, ensure_ascii=False) for v in value)}]")
+        elif key in ("author", "tables"):  # one of a few fixed words
+            lines.append(f"{key}: {value}")
+        else:
+            lines.append(f"{key}: {json.dumps(value, ensure_ascii=False)}")
+    lines.append("---")
+    return "\n".join(lines) + "\n" + (body if body.endswith("\n") else body + "\n")
+
+
+def find_record(tree: Path, slug: str) -> Path | None:
+    found = [p for p in (tree / "content" / "posts").rglob("*.md") if p.stem == slug]
+    return found[0] if found else None
+
+
+def write_record(tree: Path, existing: Path | None, slug: str, front: dict, body: str) -> Path:
+    path = existing or tree / "content" / "posts" / f"{slug}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = record_text(front, body)
+    path.write_text(text, encoding="utf-8")
+    read, read_body = build.split_front_matter(path)
+    kept = {k: (v if not isinstance(v, dt.datetime) else build.iso(v)) for k, v in front.items()}
+    back = {k: (v if not isinstance(v, dt.datetime) else build.iso(v)) for k, v in read.items()}
+    if back != kept or read_body != text.split("\n---\n", 1)[1]:
+        raise Refused(["frontmatter: a value cannot be written into a record and read back the same"])
+    return path
+
+
+# ---------------------------------------------------------------- the release
+
+def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = False, preview: bool = False,
+            announce: Callable[[Outcome], None] | None = None) -> Outcome:
+    """Take one post from a door to the live site. Returns what happened; raises Refused when
+    the post is at fault and Parked when something else is. The checkout in settings.site_dir
+    must already stand on the commit to release on top of, with nothing uncommitted in it."""
+    say = settings.log
+    slug, site = source.slug, settings.site_dir
+    if not build.SLUG.fullmatch(slug):
+        raise Refused([f"slug {slug!r} must be lowercase-kebab"])
+    if not source.body.strip():
+        raise Refused(["the post has no body"])
+    try:
+        base = sh(["git", "rev-parse", "HEAD"], cwd=site).strip()
+    except Exception as e:
+        raise Parked("git", f"cannot read the checkout: {e}") from None
+
+    with tempfile.TemporaryDirectory(prefix="release-") as scratch:
+        work = Path(scratch)
+        master, with_post = work / "master", work / "with-post"
+        dist_a, dist_b = work / "dist-master", work / "dist-with-post"
+
+        # 1. master alone. A failure here is not the post's fault.
+        try:
+            export(site, base, master)
+        except Exception as e:
+            raise Parked("git", f"cannot export {base[:7]}: {e}") from None
+        for name in door.code:
+            if not (master / name).is_file() or (master / name).read_bytes() != (ROOT / name).read_bytes():
+                raise Parked("site", f"this publisher is not the code on {settings.branch}: {name} differs. "
+                                     f"Run it from a clone that was just reset to origin/{settings.branch}.")
+        try:
+            build_tree(master, dist_a)
+        except build.BuildError as error:
+            raise Parked("site", f"{settings.branch} at {base[:7]} does not build: {error}") from None
+        failures = settings.gate(master)
+        if failures:
+            raise Parked("site", f"{settings.branch} at {base[:7]} fails the gate: {'; '.join(failures)}")
+
+        # 2. whose slug is it
+        if slug in reserved_names(dist_a):
+            raise Refused([f"slug {slug!r} is a name the site itself uses for a page, a folder or a file; choose another"])
+        existing = find_record(master, slug)
+        new = existing is None
+        old_front: dict = {}
+        if existing is not None:
+            old_front, _ = build.split_front_matter(existing)
+            if old_front.get("author") != door.author:
+                raise Refused([f"slug {slug!r} belongs to a post by {old_front.get('author')}: this door publishes "
+                               f"as {door.author} only and never replaces a post of another author"])
+
+        # 3. the record. The door sets the author and the times; the source sets neither.
+        taken = []
+        for path in (master / "content" / "posts").rglob("*.md"):
+            stamp = build.split_front_matter(path)[0].get("published")
+            if isinstance(stamp, dt.datetime) and stamp.tzinfo is not None:
+                taken.append(stamp)
+        front: dict = {"title": source.title, "author": door.author}
+        front["published"] = stamp_published(source.date, settings.now(), taken) if new else old_front["published"]
+        for kept in ("updated", "updated_anchor"):
+            if kept in old_front:
+                front[kept] = old_front[kept]
+        front["excerpt"] = source.excerpt
+        front["tags"] = source.tags
+        if source.hero:
+            front["hero"] = source.hero
+        if "tables" in old_front:
+            front["tables"] = old_front["tables"]
+        if door.scanned:
+            front["scanned"] = True
+
+        # 4. master plus the post
+        shutil.copytree(master, with_post)
+        pictures = with_post / "static" / "blog" / slug
+        if source.images is not None:
+            problems = image_problems(source.images)
+            if problems:
+                raise Refused(problems)
+            if pictures.exists():
+                shutil.rmtree(pictures)
+            shutil.copytree(source.images, pictures)
+        record = write_record(with_post, find_record(with_post, slug), slug, front, source.body)
+        files = [record.relative_to(with_post).as_posix()]
+        if source.images is not None:
+            files.append(f"static/blog/{slug}")
+        if door.extra is not None:
+            files += door.extra(with_post, source, new)
+        try:
+            build_tree(with_post, dist_b)
+        except build.BuildError as error:
+            raise Refused([f"build: {error}"]) from None
+        changes = compare(dist_a, dist_b)
+        url = settings.site_url + build.post_url(slug)
+
+        if not new:
+            if not changes:
+                return Outcome("skip", slug, source.title, url, new, mapped=source.mapped)
+            # A post dropped again and different: the door says when.
+            front["updated"] = now_stamp(settings.now())
+            front = {key: front[key] for key in ("title", "author", "published", "updated", "updated_anchor", "excerpt",
+                                                 "tags", "hero", "tables", "scanned") if key in front}
+            write_record(with_post, record, slug, front, source.body)
+            shutil.rmtree(dist_b)
+            try:
+                build_tree(with_post, dist_b)
+            except build.BuildError as error:
+                raise Refused([f"build: {error}"]) from None
+            changes = compare(dist_a, dist_b)
+
+        # 5. what the post adds, and where
+        added_files = work / "added"
+        added = what_is_added(dist_a, dist_b, changes, added_files)
+        reasons = []
+        if door.pii:
+            deny_terms = load_deny_terms(settings.deny_file)
+            for name, text in added.items():
+                reasons += pii_scan(text, deny_terms, name)
+        if changes.added or changes.changed:
+            reasons += settings.gitleaks(added_files, "built")
+        outside = outside_its_own(changes, slug, dist_a, dist_b)
+        if outside:
+            reasons.append("the post would change files that are not its own page, picture or image folder, "
+                           f"nor a list of posts: {', '.join(outside)}")
+        if reasons:
+            raise Refused(reasons)
+
+        # 6. the gate, on the tree as it would be released
+        failures = settings.gate(with_post)
+        if failures:
+            raise Refused([f"gate: {failure}" for failure in failures])
+
+        stamp = ("published_time", front["published"]) if new else ("modified_time", front["updated"])
+        needles = [build.typeset(source.title), f'article:{stamp[0]}" content="{build.iso(stamp[1])}"']
+        outcome = Outcome("dry-run", slug, source.title, url, new, needles=needles, changes=changes, files=files,
+                          mapped=source.mapped)
+        if dry_run:
+            return outcome
+
+        # 7. write it into the checkout, commit only its files, push
+        try:
+            if sh(["git", "remote", "get-url", "origin"], cwd=site).strip() != settings.remote:
+                raise RuntimeError(f"the checkout's origin is not {settings.remote}")
+            for name in files:
+                target, origin = site / name, with_post / name
+                if origin.is_dir():
+                    if target.exists():
+                        shutil.rmtree(target)
+                    shutil.copytree(origin, target)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(origin, target)
+            if preview:
+                build_tree(site, site / "dist")
+                outcome.kind = "preview"
+                return outcome
+            sh(["git", "add", "--all", "--", *files], cwd=site)
+            staged = sh(["git", "diff", "--cached", "--name-only"], cwd=site).split()
+            stray = [name for name in staged if not any(name == f or name.startswith(f + "/") for f in files)]
+            if stray or not staged:
+                raise RuntimeError(f"the commit would not hold exactly the post's files (staged: {staged})")
+            identity = ["-c", f"user.name={door.committer[0]}", "-c", f"user.email={door.committer[1]}"] if door.committer else []
+            author = ["--author", f"{door.committer[0]} <{door.committer[1]}>"] if door.committer else []
+            sh(["git", *identity, "commit", "-q", *author, "-m", door.message(source, new)], cwd=site)
+            outcome.commit = sh(["git", "rev-parse", "HEAD"], cwd=site).strip()
+            settings.push(site, settings.branch)
+        except Exception as e:
+            try:
+                sh(["git", "reset", "-q", "--hard", base], cwd=site)
+                sh(["git", "clean", "-qfd", "--", *files], cwd=site)
+            except Exception as again:
+                say(f"could not put the checkout back: {again}")
+            raise Parked("git", f"commit or push failed, nothing is published: {e}") from None
+
+    # 8. only a page that answers is announced as live
+    live = settings.wait_live(url, needles)
+    outcome.kind = ("published" if new else "updated") if live else "not-live"
+    if announce is not None:
+        announce(outcome)
+    return outcome
