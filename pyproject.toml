@@ -9,3 +9,15 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not migration'"
+markers = [
+    "migration: one-time proof that the records equal the last GitHub Pages commit; run with -m migration",
+]

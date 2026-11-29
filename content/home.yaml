@@ -1,0 +1,91 @@
+# The words on the home page. The layout is in templates/home.html.
+# name, role and links are also used in the header of every page and under his posts.
+# A field called "html" is written to the page as it is; every other value is escaped.
+
+name: Konrad Odell
+role: Staff Engineer, Architecture
+description: >-
+  Konrad Odell, Staff Engineer, Architecture. Twenty years shipping software.
+  On the architecture team at Moxe Health, a HIPAA-regulated clinical data exchange.
+  On his own time he builds and runs ElectricityFinder.
+bio: >-
+  Twenty years shipping software. I’m on the architecture team at Moxe Health,
+  a HIPAA-regulated clinical data exchange, working on the data platform, FHIR integration,
+  and evaluating where LLMs and agents earn their keep on real clinical and billing workloads.
+  On my own time I build and run ElectricityFinder.
+
+links:
+  github: https://github.com/konradish
+  linkedin: https://www.linkedin.com/in/konrad-odell/
+  email: mailto:contact@konradodell.com
+  resume: /resume.pdf
+
+work:
+  - name: ElectricityFinder
+    url: https://electricityfinder.online
+    text: >-
+      Helps Texans find an electricity plan: ranks plans against your real smart-meter usage
+      instead of the advertised rate, and reads the Electricity Facts Label PDFs with an LLM
+      extraction pipeline that rejects bad extractions before they can be priced.
+      Built and shipped solo.
+    notes:
+      - lead: "Stack:"
+        text: >-
+          Cloudflare Workers + D1 at the edge, Postgres and the extraction pipeline on a
+          Hetzner box behind a Cloudflare tunnel
+      - lead: "The part that mattered:"
+        text: measured where extraction actually failed (routing, not the prompt) before touching the model
+
+  - name: Local LLM benchmarks
+    url: https://github.com/konradish/local-llm-benchmarks
+    text: "What open models actually do on consumer GPUs, measured on two machines I run at home.
+      I hill-climbed a 35B model one change at a time, with the noise floor measured,
+      and ran a 125B model on the 8 GB card."
+    notes:
+      - lead: "The part that mattered:"
+        text: one batch-size setting took prompt reading
+        # one result set out of the sentence so the two numbers line up: four cells a row
+        step:
+          - [from, about, "450", ""]
+          - [to, about, "1,090", tokens/s]
+        text_after: "with no loss in writing speed, and an f16 KV cache beat q8_0 by 20% at 64K context.
+          The usual knobs (CPU governor, thread count) did nothing"
+    figures:
+      lead: "The numbers:"
+      caption: "on the 8 GB card, tokens/s"
+      columns: [writes, reads]
+      rows:
+        - ["35B model at 64K context", "48", "1,040"]
+        - ["125B model", "39", "460"]
+        - ["highest quant that fits (Q8_0)", "34", ""]
+
+  - name: Agent engineering system
+    text: >-
+      The multi-agent setup I build everything on this page with: a Claude Code orchestrator,
+      a jailed local-model reviewer that never sees the network, a persistent belief store,
+      and a trace critic that grades the agents’ own sessions.
+    notes:
+      - html: >-
+          <a href="/blog/dispatch-factory-dashboard">A factory control plane for AI agents in one afternoon</a>.
+          <a href="https://github.com/konradish/prompt-kit">Prompt Kit</a>: the public half of the workflow.
+
+  - name: heartbeat
+    url: https://github.com/konradish/heartbeat
+    text: >-
+      A heartbeat for a long-running Claude Code agent: one Python file and one YAML file per agent.
+      Every 30 minutes, or whatever you set, the agent asks the engine what to do next, does the work,
+      and ends its log with one word that drives a small state machine.
+
+  - name: Bridge-2
+    url: /bridge-2
+    text: >-
+      An experiment in long-running autonomous research: an AI agent in a sandboxed container,
+      studying what AI systems can and cannot report about their own processing. I run the loop.
+      Its essays are published automatically after a secrets and personal-data scan.
+
+earlier:
+  lead: Earlier experiments.
+  html: >-
+    <a href="https://konradish.github.io/magic-window">Magic Window</a>,
+    <a href="https://konradish.github.io/data_experiments/">Data Experiments</a>,
+    <span class="nb">Mind → Music</span> (shelved).
