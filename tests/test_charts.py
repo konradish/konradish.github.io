@@ -332,8 +332,8 @@ def zero_value(data): data["charts"][0]["rows"][0]["value"] = 0
 def text_value(data): data["charts"][0]["rows"][0]["value"] = "445"
 def one_row(data): del data["charts"][0]["rows"][1:]
 def other_entry(data): data["work"] = "Benchmarks"
-def same_id(data): data["charts"][1]["id"] = data["charts"][0]["id"]
-def long_label(data): data["charts"][1]["rows"][3]["label"] += ", which is the highest quant that fits on this card"
+def same_id(data): data["charts"].append(copy.deepcopy(data["charts"][0]))
+def long_label(data): data["charts"][0]["rows"][1]["label"] += ", the bigger micro-batch that more than doubled prompt reading"
 def extra_field(data): data["charts"][0]["colour"] = "red"
 
 

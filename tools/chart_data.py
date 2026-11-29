@@ -85,7 +85,10 @@ FILES = [{
             "kind": "bars",
             "unit": "tokens/s",
             "decimals": 0,
-            "caption": "Prompt reading, tokens/s. The 35B model on the RTX\u00a02080 8\u00a0GB.",
+            # The page's sentence says "one batch-size setting" and the bars are labelled with the flag.
+            # "micro-batch" is his name for it, and ties the two. The flag is not spelled in the
+            # caption: a browser may break a line after its hyphen.
+            "caption": "Prompt reading, tokens/s, by micro-batch. The 35B model on the RTX\u00a02080\u00a08\u00a0GB.",
             "data": LEDGER,
             "test": "pp4096",
             "label": micro_batch,
@@ -94,8 +97,9 @@ FILES = [{
             "words": [
                 ("Prompt reading", "README.md", 27),
                 ("tokens/s", "README.md", 27),
+                ("micro-batch", "README.md", 27),
                 ("The 35B model", "README.md", 27),
-                ("RTX\u00a02080 8\u00a0GB", "README.md", 5),
+                ("RTX\u00a02080\u00a08\u00a0GB", "README.md", 5),
                 ("512", "README.md", 27),
                 ("-ub 2048", "README.md", 27),
             ],

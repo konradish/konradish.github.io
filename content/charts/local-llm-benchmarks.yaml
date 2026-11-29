@@ -8,13 +8,13 @@
 work: Local LLM benchmarks
 repo: https://github.com/konradish/local-llm-benchmarks
 commit: cc15dd6a04ea50d4d281d40948f6a3e56da4edbb
-seal: 1f6bb8cdca7abeeba1cecffd71919277962bb8f7b4e73463f4e27af30cbbde5d
+seal: 9955478ba9597ca1fbc4c750cac2d549d38a44d28c080531eec5b1e9501c2fac
 charts:
 - id: prompt-reading
   kind: bars
   unit: tokens/s
   decimals: 0
-  caption: "Prompt reading, tokens/s. The 35B model on the RTX\_2080 8\_GB."
+  caption: "Prompt reading, tokens/s, by micro-batch. The 35B model on the RTX\_2080\_8\_GB."
   data: data/hydra-ledger.jsonl
   rows:
   - label: -ub 512
@@ -27,8 +27,9 @@ charts:
   words:
   - {say: Prompt reading, path: README.md, line: 27}
   - {say: tokens/s, path: README.md, line: 27}
+  - {say: micro-batch, path: README.md, line: 27}
   - {say: The 35B model, path: README.md, line: 27}
-  - {say: "RTX\_2080 8\_GB", path: README.md, line: 5}
+  - {say: "RTX\_2080\_8\_GB", path: README.md, line: 5}
   - {say: '512', path: README.md, line: 27}
   - {say: -ub 2048, path: README.md, line: 27}
 - id: write-speed-by-quant
