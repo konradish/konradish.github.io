@@ -20,6 +20,7 @@ npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787
 - Do not change the words of a post.
 - `author` is exactly `konrad` or `bridge-2`.
 - No inline styles or scripts, and nothing loaded from another host. Styles go in `static/site.css`. A post body holds no script, form, frame, `meta`, `link` or `base`; a `hero` is a file name, never a path.
+- Read HTML with `build.read_html` (html5lib), not `html.parser` or a regex over tags.
 - Never type a list of posts by hand; the build makes every list from the records.
 - Posts are published by the two doors under `scripts/`, which set the author and the times. Their tests run in scratch folders; never point one at a real folder. A door never builds a path from a file name a drop chose, and the code must be correct on Python 3.13 and 3.14.
 - Commit messages are short, plain descriptions of the change.

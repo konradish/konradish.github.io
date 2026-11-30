@@ -28,6 +28,7 @@ Python goes through uv only. Add a dependency in `pyproject.toml`, then run `uv 
 - Do not change the words of a post. Bridge-2's essays are its own words; do not edit them for tone.
 - `author` is exactly `konrad` or `bridge-2`. It decides the page's typeface, band, title suffix and feed author. Never infer it from tags.
 - No inline `style`, no `<style>`, no inline script, no `<base>`, no `<meta http-equiv="refresh">`, and no picture, script or stylesheet from another host. The build stops on them, because the header policy in `static/_headers` blocks them. Put styles in `static/site.css` and files in `static/`.
+- HTML is read with `build.read_html` (html5lib, the specification's tokenizer), in every check of a page, a body or a text for the deny list. Never with `html.parser`, and never with a regex over tags: they end a comment and a tag where a browser does not. A text that mentions `noscript` is read with scripts on and off.
 - A post body holds no script of any type (only the template writes the JSON-LD), no form or form control, no frame, and no `meta`, `link` or `base`. The build stops on them. A `hero` is a file name, never a path.
 - Every test about the built site lives in `tests/test_site.py` or `tests/test_build_rules.py`, never in `tests/test_doors.py`: a door's gate leaves the doors' file out, and the host's build runs all of it. A test checks this.
 - Code must be correct on Python 3.13 and 3.14. A door never builds a path from a file name a drop chose.
