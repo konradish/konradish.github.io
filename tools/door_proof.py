@@ -13,7 +13,7 @@ and writes what happened to tools/door-proof.md.
             SKIP or UPDATED, never PUBLISHED and never a reject.
 
 Nothing real is touched. Each run has its own bare repository as the remote, its own inbox,
-an empty deny list, a recorder where the chat would be, and "wait until live" is a build of
+a deny list with one made-up term, a recorder where the chat would be, and "wait until live" is a build of
 what the scratch remote holds. gitleaks and the gate are the real ones, with one exception
 that the report states: a tree with one record removed cannot pass the gate (the address
 list expects that page), so in the "as new" runs the gate is run on the tree with the essay
@@ -228,7 +228,7 @@ def main() -> None:
         "",
         f"The {len(sources)} sources are the Markdown files Bridge-2 dropped: the last drop of each essay, as the old "
         "publisher left them in its `published/` folder. Each was run through `scripts/b2_publish.py` in scratch folders: "
-        "a bare repository as the remote, a scratch inbox, an empty deny list, a recorder where the chat would be, and "
+        "a bare repository as the remote, a scratch inbox, a deny list with one made-up term, a recorder where the chat would be, and "
         "\"wait until live\" as a build of what the scratch remote holds. gitleaks and the gate are the real ones.",
         "",
         "## As new: the record removed, the file dropped",
