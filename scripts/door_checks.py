@@ -531,7 +531,37 @@ def a_new_essay_changes_only_its_own_files_and_the_lists(make) -> None:
         same(changes.changed, sorted([*rel.LISTS, *(f"blog/{slug}.html" for slug in others)]), "changed")
         same(rel.outside_its_own(changes, "one-more", first, second), [], "outside its own")
         for page in second.glob("blog/*.html"):
-            same(len(rel.OTHER_POSTS.findall(page.read_text())), 1, f"lists of other posts on {page.name}")
+            same(len(rel.build.other_posts_spans(page.read_text())), 1, f"lists of other posts on {page.name}")
+
+
+def a_comment_in_an_essay_does_not_poison_the_next_drop(make) -> None:
+    """The markup of the list of other posts inside an HTML comment is a comment, not a second list. The essay is
+    published and the essays after it are too, and the host's build, which runs every test but the migration
+    proof, has nothing to stop on."""
+    s = make()
+    s.drop("a-first.md", 'Ordinary text.\n\n<!-- <nav class="after"></nav> -->\n', title="A First One")
+    s.drop("b-second.md", "An ordinary essay.\n", title="A Second One")
+    s.drop("c-third.md", "<!-- a plain note to myself -->\n\nAnother ordinary essay.\n", title="A Third One")
+    same(s.run(), 0, f"exit code ({s.logged})")
+    same([line.split()[0] for line in s.log_has("PUBLISHED")], ["PUBLISHED"] * 3, "log")
+    same(s.commits(), 4, "commits on master")
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        for page in (Path(tmp) / "dist" / "blog").glob("*.html"):
+            same(len(rel.build.other_posts_spans(page.read_text())), 1, f"lists of other posts on {page.name}")
+
+
+def a_second_list_of_other_posts_is_refused_at_the_door(make) -> None:
+    """An essay that holds a real nav element of the list's class would give its page two lists. It is refused
+    with a reason that names the page and the element, and never reaches master."""
+    s = make()
+    s.drop("two-lists.md", 'Words.\n\n<nav class="after"><p>Another list.</p></nav>\n')
+    s.drop("one-list.md", "Words of another essay.\n", title="Another One")
+    same(s.run(), 1, "exit code")
+    reason = s.reasons("two-lists.md")
+    assert "blog/two-lists.html has 2 lists of other posts" in reason and 'must not hold a <nav class="after">' in reason, reason
+    assert s.on_master("content/posts/two-lists.md") is None and s.on_master("content/posts/one-list.md") is not None
 
 
 def parked_when_master_does_not_build(make) -> None:
@@ -1442,6 +1472,8 @@ BRIDGE_2_CHECKS: list[Callable] = [
     deny_term_in_an_old_page_does_not_block,
     a_page_outside_its_own_is_refused,
     a_new_essay_changes_only_its_own_files_and_the_lists,
+    a_comment_in_an_essay_does_not_poison_the_next_drop,
+    a_second_list_of_other_posts_is_refused_at_the_door,
     parked_when_master_does_not_build,
     parked_when_master_fails_the_gate,
     gate_failure_with_the_essay_is_a_reject,

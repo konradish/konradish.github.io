@@ -189,17 +189,3 @@ def test_a_message_is_one_line():
     parked = rel.Parked("git", "commit or push failed: rc=1: The following paths are ignored\nstatic/blog/build\r\nhint: Use -f")
     assert parked.message == "commit or push failed: rc=1: The following paths are ignored static/blog/build hint: Use -f"
     assert str(parked) == parked.message
-
-
-def test_every_post_page_has_one_list_of_other_posts(site):
-    """A post may change another post's page only inside this block (release.OTHER_POSTS). If the
-    template stops writing it, every new essay would be refused; this test says so first."""
-    posts = [address for address in site.files if address.startswith("/blog/")]
-    assert len(posts) == len(site.records)
-    for address in posts:
-        assert len(rel.OTHER_POSTS.findall(site.files[address].read_text())) == 1, address
-
-
-def test_the_lists_a_post_may_change_are_built_pages(site):
-    assert all((site.dist / name).is_file() for name in rel.LISTS)
-    assert {"index", "blog", "bridge-2", "404", "feed", "sitemap", "og", "site", "resume"} <= rel.reserved_names(site.dist)

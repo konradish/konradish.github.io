@@ -383,6 +383,61 @@ def ids_in(html: str) -> set[str]:
     return scan_page(html).ids
 
 
+class Lists(HTMLParser):
+    """Finds the list of other posts that every post page ends with: a <nav class="after"> element,
+    with its place in the page. It reads the page the way a browser does, so the same letters in a
+    comment, a script or an attribute value are not a list."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.page = page
+        self.starts = [0] + [m.end() for m in re.finditer("\n", page)]
+        self.spans: list[tuple[int, int]] = []
+        self.opened: int | None = None
+        self.depth = 0
+
+    def here(self) -> int:
+        line, column = self.getpos()
+        return self.starts[line - 1] + column
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "nav":
+            return
+        if self.opened is not None:
+            self.depth += 1
+        elif "after" in (dict(attrs).get("class") or "").split():
+            self.opened, self.depth = self.here(), 1
+
+    def handle_endtag(self, tag):
+        if tag != "nav" or self.opened is None:
+            return
+        self.depth -= 1
+        if self.depth == 0:
+            at = self.here()
+            closing = re.compile(r"</nav\s*>", re.I).match(self.page, at)
+            self.spans.append((self.opened, closing.end() if closing else at))
+            self.opened = None
+
+
+def other_posts_spans(page: str) -> list[tuple[int, int]]:
+    """Where in a page each list of other posts starts and ends."""
+    found = Lists(page)
+    found.feed(page)
+    found.close()
+    return found.spans
+
+
+def split_other_posts(page: str) -> tuple[str, int]:
+    """The page with its lists of other posts cut out, and how many there were."""
+    spans = other_posts_spans(page)
+    kept, last = [], 0
+    for start, end in spans:
+        kept.append(page[last:start])
+        last = end
+    kept.append(page[last:])
+    return "".join(kept), len(spans)
+
+
 # ---------------------------------------------------------------- templates
 
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen " \
@@ -588,6 +643,9 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
                 raise BuildError(f"{source}: {file} would be blocked by the content policy: {'; '.join(check.problems)}")
             if check.leaves:
                 raise BuildError(f"{source}: {file} would send the reader elsewhere by itself: {'; '.join(check.leaves)}")
+            if "post" in values and (lists := len(other_posts_spans(text))) != 1:
+                raise BuildError(f"{source}: {file} has {lists} lists of other posts, and the template writes exactly one. "
+                                 'A post must not hold a <nav class="after"> element of its own.')
         rendered[file] = text
         written[values.get("path") or "/" + file] = out / file
 

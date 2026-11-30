@@ -273,6 +273,19 @@ def test_a_page_that_would_send_the_reader_elsewhere_by_itself_stops_the_build(c
     assert str(path) in message and "blog/a-post.html would send the reader elsewhere by itself" in message and part in message
 
 
+def test_a_comment_that_holds_the_markup_of_the_list_of_other_posts_builds(content):
+    post(content, "a-post.md", GOOD, '<p>Words.</p>\n<!-- <nav class="after"></nav> -->')
+    out = run(content)
+    assert len(page(out, "a-post").find_all("nav", class_="after")) == 1
+    assert '<!-- <nav class="after"></nav> -->' in (out / "blog" / "a-post.html").read_text()
+
+
+def test_a_post_with_a_list_of_other_posts_of_its_own_stops_the_build(content):
+    post(content, "a-post.md", GOOD, '<p>Words.</p>\n<nav class="after"><p>Another list.</p></nav>')
+    message = stops(content)
+    assert "blog/a-post.html has 2 lists of other posts" in message and 'must not hold a <nav class="after">' in message
+
+
 def test_a_level_1_heading_in_a_body_becomes_level_2_and_one_that_repeats_the_title_is_left_out(content):
     """The template prints the title as the one h1 of the page."""
     body = "# It's \"A Post\" -- again\n\nFirst words.\n\n# A later part\n\nMore.\n\n<h1 class=\"x\">Typed as HTML</h1>\n"

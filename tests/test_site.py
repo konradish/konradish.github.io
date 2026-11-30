@@ -5,9 +5,11 @@ A failure here means the tree must not be released.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import struct
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -17,6 +19,10 @@ from bs4 import BeautifulSoup, Comment
 
 import build
 from conftest import ROOT, SITE_URL, answer
+
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import release as rel  # noqa: E402
 
 ADDRESSES = [
     line.split("\t")
@@ -560,3 +566,56 @@ def test_wrangler_config_serves_dist_with_cloudflares_default_html_handling():
     assert config["assets"] == {"directory": "./dist", "html_handling": "auto-trailing-slash",
                                 "not_found_handling": "404-page"}
     assert "routes" not in config and "route" not in config and "main" not in config
+
+
+# ---------------------------------------------------------------- what the publishing doors rely on
+#
+# A door runs this file's tests on a tree before it commits (scripts/release.py, GATE), and the host
+# runs them with every other test when it builds. The tests in tests/test_doors.py start the doors
+# themselves, so a door leaves them out; nothing in that file may depend on the posts, or a post could
+# pass the door's gate and fail the host's build. The next three tests keep that so.
+
+def test_every_post_page_has_one_list_of_other_posts(site):
+    """A post may change another post's page only inside this block (build.other_posts_spans). If the
+    template stops writing it, every new essay would be refused; this test says so first."""
+    posts = [address for address in site.files if address.startswith("/blog/")]
+    assert len(posts) == len(site.records)
+    for address in posts:
+        assert len(site.pages[address].find_all("nav", class_="after")) == 1, address
+        assert len(build.other_posts_spans(site.files[address].read_text())) == 1, address
+
+
+def test_the_lists_a_post_may_change_are_built_pages(site):
+    assert all((site.dist / name).is_file() for name in rel.LISTS)
+    assert {"index", "blog", "bridge-2", "404", "feed", "sitemap", "og", "site", "resume"} <= rel.reserved_names(site.dist)
+
+
+def test_no_test_the_doors_leave_out_reads_the_built_site():
+    """The doors file is marked `doors` and a door's gate leaves it out. A test there that takes the `site`
+    fixture would read the posts, and a post could then fail the host's build and not the door's gate."""
+    tree = ast.parse((ROOT / "tests" / "test_doors.py").read_text())
+    reading = [node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+               and any(arg.arg == "site" for arg in node.args.args)]
+    assert reading == [], f"move these into tests/test_site.py: {reading}"
+
+    def marked_doors(path: Path) -> bool:
+        return any(isinstance(node, ast.Attribute) and node.attr == "doors" for node in ast.walk(ast.parse(path.read_text())))
+
+    assert marked_doors(ROOT / "tests" / "test_doors.py")
+    for name in ("test_site.py", "test_build_rules.py"):
+        assert not marked_doors(ROOT / "tests" / name), f"{name} would be left out by a door's gate"
+
+
+@pytest.mark.parametrize("page,cut,count", [
+    ('x<nav class="after"><p>a</p></nav>y', "xy", 1),
+    ('<nav class="x after y">a<nav>inner</nav></nav><nav class="after">b</nav>', "", 2),
+    ('<!-- <nav class="after"></nav> --><nav class="after">a</nav>', '<!-- <nav class="after"></nav> -->', 1),
+    ('<p title=\'<nav class="after">\'>a</p><nav class="after">b</nav>', '<p title=\'<nav class="after">\'>a</p>', 1),
+    ('<script>var a = \'<nav class="after"></nav>\';</script>', '<script>var a = \'<nav class="after"></nav>\';</script>', 0),
+    ('<nav class="before">a</nav>', '<nav class="before">a</nav>', 0),
+    ('a<NAV CLASS="after">a</NAV >b', "ab", 1),
+])
+def test_a_list_of_other_posts_is_found_by_reading_the_page(page, cut, count):
+    """What a browser would read as a nav element with the class `after`, not the same letters inside a
+    comment, a script or an attribute."""
+    assert build.split_other_posts(page) == (cut, count)

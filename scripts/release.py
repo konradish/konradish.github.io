@@ -79,10 +79,9 @@ BOUNDARY = re.compile(r"[ \t]*<!--(?:(?!-->).)*PUBLISH BOUNDARY(?:(?!-->).)*-->[
 
 # The pages that list posts. A post changes them; that is what they are for.
 LISTS = ("index.html", "blog.html", "bridge-2.html", "feed.xml", "sitemap.xml")
-# Every post page ends with a list of other posts by the same author. Outside this block a
-# post may not change another post's page. templates/post.html writes it; a gate test checks
-# that every post page has exactly one.
-OTHER_POSTS = re.compile(r'<nav class="after".*?</nav>', re.S)
+# Every post page ends with a list of other posts by the same author (build.other_posts_spans finds
+# it). Outside this block a post may not change another post's page. templates/post.html writes it;
+# the build stops on a post page that has any other number of them.
 
 # The legacy wrapper the old site told authors to put around a poem.
 POEM_STYLE = {"white-space": "pre-line", "font-style": "italic", "line-height": "1.9"}
@@ -638,10 +637,11 @@ def outside_its_own(changes: Changes, slug: str, first: Path, second: Path) -> l
                 continue
             if re.fullmatch(r"blog/[^/]+\.html", name):
                 before, after = as_text(first / name), as_text(second / name)
-                if (before is not None and after is not None
-                        and len(OTHER_POSTS.findall(before)) == 1 == len(OTHER_POSTS.findall(after))
-                        and OTHER_POSTS.sub("", before) == OTHER_POSTS.sub("", after)):
-                    continue
+                if before is not None and after is not None:
+                    outside_before, lists_before = build.split_other_posts(before)
+                    outside_after, lists_after = build.split_other_posts(after)
+                    if lists_before == 1 == lists_after and outside_before == outside_after:
+                        continue
         outside.append(name)
     return outside
 
