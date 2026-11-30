@@ -331,13 +331,15 @@ def test_a_hero_in_the_posts_own_folder_builds(content):
 
 
 def test_a_page_of_unclosed_h1_elements_does_not_take_longer_than_a_run():
-    """The h1 rewrite read to the end of the page for each opening tag it never found a closing one for: twenty
-    thousand of them took minutes. An h1 does not run over the start of the next one."""
+    """The h1 rewrite read to the end of the page for each opening tag it found no closing tag for: sixty thousand
+    of them (360 KB) took most of a minute. An h1's text does not run over the start of the next one."""
     import time
     began = time.monotonic()
-    out = build.one_h1("<h1>" * 20_000 + "<h1>a</h1>", "Another title")
-    assert time.monotonic() - began < 2, "a page of unclosed h1 elements is slow"
-    assert out.endswith("<h2>a</h2>") and out.count("<h1>") == 20_000
+    out = build.one_h1("<h1>" * 60_000, "Another title")
+    assert out == "<h1>" * 60_000
+    out = build.one_h1("<h1>a</h1>\n" + "<h1>" * 60_000 + "<h1>b</h1>", "Another title")
+    assert out == "<h2>a</h2>\n" + "<h1>" * 60_000 + "<h2>b</h2>"
+    assert time.monotonic() - began < 10, "a page of unclosed h1 elements is slow"   # about a tenth of a second here
     assert build.one_h1("<h1>A Post</h1>\n<p>x</p><h1 id=\"b\">Part</h1>\n", "A Post") == "<p>x</p><h2 id=\"b\">Part</h2>\n"
 
 

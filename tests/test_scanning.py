@@ -121,18 +121,19 @@ def test_a_long_run_of_dots_does_not_take_a_long_time():
     text = "a." * 20_000
     started = time.monotonic()
     rel.pii_scan(text, DENY, "x")
-    assert time.monotonic() - started < 2.0
+    assert time.monotonic() - started < 10.0   # a few hundredths of a second here; the host's build runs this too
 
 
 @pytest.mark.parametrize("shape", ["a-", "123-", "[", "[[", "![x](", "<!--", "<a b=\"", "a.lan ", "&#", "<", "*", "a@b."])
 def test_a_hostile_text_of_the_size_a_drop_may_have_is_scanned_in_seconds(shape):
     """A drop is read by an unattended publisher that holds its lock while it reads. Each of these is the start of
     something that is never finished, repeated to the size limit of a drop (100,000 bytes). A pattern that looks to
-    the end of the text for each of the openings it never finds an end for made the first six take over twenty
-    seconds at twice this size."""
+    the end of the text for each of the openings it never finds an end for made six of them take 22 to 117 seconds.
+    The limit is far above what a slow machine needs (the worst takes about a second here), because the host's build
+    runs this test and a slow builder must not fail an essay."""
     import time
     text = shape * (100_000 // len(shape))
     started = time.monotonic()
     rel.pii_scan(text, DENY, "x")
     rel.cut_at_boundary(text)
-    assert time.monotonic() - started < 5.0, f"{shape!r} repeated to 100,000 bytes took {time.monotonic() - started:.1f} seconds"
+    assert time.monotonic() - started < 15.0, f"{shape!r} repeated to 100,000 bytes took {time.monotonic() - started:.1f} seconds"
