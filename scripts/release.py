@@ -108,11 +108,17 @@ def one_line(text: str) -> str:
     return re.sub(r"\s*[\r\n]+\s*", " ", str(text)).strip()
 
 
+def shorter(text: str, most: int = 500) -> str:
+    """What a parser says about a drop can echo the drop back, many times over (a few hundred bytes of
+    YAML made a reason file of five million). A reason is a few hundred characters at most."""
+    return text if len(text) <= most else text[:most - 1] + "\u2026"
+
+
 class Refused(Exception):
     """The post is at fault. Nothing was committed. Each reason names what to fix."""
 
     def __init__(self, reasons: list[str]) -> None:
-        self.reasons = [one_line(reason) for reason in reasons]
+        self.reasons = [shorter(one_line(reason)) for reason in reasons]
         super().__init__("; ".join(self.reasons))
 
 
@@ -457,9 +463,10 @@ def map_poem(body: str) -> tuple[str, int]:
     return "".join(out), count
 
 
-def read_regular(path: Path) -> bytes:
-    """The bytes of a regular file, opened so that a symbolic link is refused, not followed."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+def read_regular(path: Path | str, dir_fd: int | None = None) -> bytes:
+    """The bytes of a regular file, opened so that a symbolic link is refused, not followed. With
+    dir_fd the name is read inside the folder that handle stands for."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
@@ -469,11 +476,12 @@ def read_regular(path: Path) -> bytes:
         os.close(fd)
 
 
-def hold_folder(source: Path, target: Path) -> list[str]:
+def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> list[str]:
     """Copy a dropped folder into a place only the publisher writes, and say what is wrong with
     it. Every folder and file is opened without following a symbolic link, so a link put there
     at any moment is refused, never read. What is scanned afterwards is this copy, and so is
-    what is published; a file swapped in the drop folder later changes nothing."""
+    what is published; a file swapped in the drop folder later changes nothing. With dir_fd the
+    source is a name inside the folder that handle stands for."""
     problems: list[str] = []
 
     def copy(folder_fd: int, into: Path, shown: str) -> None:
@@ -504,9 +512,9 @@ def hold_folder(source: Path, target: Path) -> list[str]:
                 os.close(fd)
 
     try:
-        top = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+        top = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=dir_fd)
     except OSError:
-        return [f"image folder {source.name}/ is a symbolic link or not a folder"]
+        return [f"image folder {Path(source).name}/ is a symbolic link or not a folder"]
     try:
         copy(top, target, "")
     finally:

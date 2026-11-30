@@ -25,8 +25,12 @@ revision: UPDATED when the site would change, SKIP (no commit, no announcement) 
 would not. A slug that is one of Konrad Odell's posts, or a name the site uses, is refused.
 
 The inbox belongs to a jailed agent, so the door never follows a symbolic link in it: not the
-dropped file, not a file in its image folder, not the folders it moves things into. It scans
-and publishes its own copy of the image folder, taken once.
+dropped file, not a file in its image folder, not the folders it moves things into. It opens
+the inbox, published/ and rejected/ once, each without following a link, and works through
+those handles (class Inbox). It reads only a drop named <slug>.md; a file with any other name
+is moved to rejected/ under a name the door chooses, and no path is ever made from a name the
+agent wrote. A reason file is made new, so it cannot be written through a link. The door
+scans and publishes its own copy of the image folder, taken once.
 
 Fail closed: any scanner hit, any parse error, any build stop the essay causes -> rejected,
 nothing pushed. When the site itself is broken, or git or the network fails, the essay is not
@@ -52,10 +56,14 @@ A name that is absent leaves the real value in place; a name that nothing reads 
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
+import hashlib
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -127,9 +135,25 @@ def reached_master(waiting: dict, site: Path) -> bool:
     return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=site, capture_output=True).returncode == 0
 
 
-def label(md: Path) -> str:
-    """A file name fit for a log line and a chat line: printable ASCII only."""
-    return re.sub(r"[^ -~]", "?", md.name)
+# The one shape of drop name the door reads: <slug>.md. Any other name is moved aside, never read.
+SAFE_DROP = re.compile(r"[a-z0-9][a-z0-9-]{2,80}\.md")
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def label(name: str) -> str:
+    """A file name fit for a log line and a chat line: printable ASCII only, and not long."""
+    return re.sub(r"[^ -~]", "?", name)[:100]
+
+
+def door_name(name: str) -> str:
+    """The name the door gives a drop whose own name it will not use: what is left of the old name
+    in lower-case letters and digits, for a reader, and a hash of all of it, so that two odd names
+    never meet. Always a name of the one safe shape, whatever the old one was."""
+    words = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50].strip("-") or "refused"
+    digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    chosen = f"{words}-{digest}.md"
+    assert SAFE_DROP.fullmatch(chosen), chosen
+    return chosen
 
 
 def odd_folders(folders: Folders) -> list[str]:
@@ -139,47 +163,162 @@ def odd_folders(folders: Folders) -> list[str]:
     return ["/".join(path.parts[-2:]) for path in paths if path.is_symlink() or (os.path.lexists(path) and not path.is_dir())]
 
 
-def put(source: Path, target: Path) -> None:
-    """Move a file or a folder to a place, replacing what is there."""
-    if target.is_dir() and not target.is_symlink():
-        shutil.rmtree(target)
-    elif target.exists() or target.is_symlink():
-        target.unlink()
-    shutil.move(str(source), str(target))
+def kind_in(shelf: int, name: str) -> str | None:
+    """What a folder holds under a name, looked at without following a link: "folder", "other" (a file,
+    a link, anything a rename replaces) or None when the name is free."""
+    try:
+        mode = os.lstat(name, dir_fd=shelf).st_mode
+    except FileNotFoundError:
+        return None
+    return "folder" if stat.S_ISDIR(mode) else "other"
 
 
-def move_drop(md: Path, slug: str, folder: Path, folders: Folders) -> None:
-    """The dropped file and its image folder, out of the inbox. The links themselves are moved,
-    never what they point at, and never one of the publisher's own two folders."""
-    if folder.is_symlink():
-        raise RuntimeError(f"{'/'.join(folder.parts[-2:])} is a symbolic link; nothing was moved")
-    folder.mkdir(parents=True, exist_ok=True)
-    put(md, folder / md.name)
-    img = md.parent / slug
-    if (img.is_dir() or img.is_symlink()) and img not in (folders.published, folders.rejected):
-        put(img, folder / slug)
+def free_name(shelf: int, name: str) -> str:
+    """The name, or the first of name-2, name-3 ... that does not hold a folder. The door replaces a file
+    or a link that is in the way. It does not take a folder the drop's author made apart."""
+    stem, dot, ext = name.partition(".")
+    for number in range(1, 100):
+        candidate = name if number == 1 else f"{stem}-{number}{dot}{ext}"
+        if kind_in(shelf, candidate) != "folder":
+            return candidate
+    raise OSError(f"{name}: ninety-nine folders of that name are in the way")
 
 
-def reject(md: Path, slug: str, reasons: list[str], folders: Folders, settings: Settings, dry_run: bool) -> None:
-    settings.log(f"REJECT {label(md)}: {len(reasons)} reason(s)")
+def clear(shelf: int, name: str) -> None:
+    """Take a name out of a folder: a file or a link is unlinked, never followed, and a real folder is
+    removed through the handle, which refuses to be led through a link inside it."""
+    kind = kind_in(shelf, name)
+    if kind == "folder":
+        shutil.rmtree(name, dir_fd=shelf)
+    elif kind is not None:
+        os.unlink(name, dir_fd=shelf)
+
+
+class Inbox:
+    """The inbox and its two side folders, held open. Each is opened once, without following a link in
+    its own name, and everything the door does to it afterwards goes through that handle and a plain
+    name it was given: a swap of the path for a link, at any moment, changes nothing. The inbox belongs
+    to a jailed agent; nothing here is a path made from what it wrote."""
+
+    def __init__(self, folders: Folders, create: bool) -> None:
+        self.folders = folders
+        self.shelves: dict[str, int] = {}
+        self.fd = self.open(folders.inbox, create, None)
+
+    def open(self, path: Path, create: bool, parent: int | None) -> int:
+        name = path.name if parent is not None else str(path)
+        for attempt in (1, 2):
+            try:
+                return os.open(name, DIR_FLAGS, dir_fd=parent)
+            except FileNotFoundError:
+                if not create or attempt == 2:
+                    raise
+                if parent is not None:
+                    os.mkdir(name, dir_fd=parent)
+                else:
+                    path.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                raise Parked("folders", f"{'/'.join(path.parts[-2:])} is a symbolic link or not a folder. "
+                                        "The publisher reads and writes real folders only.") from None
+        raise AssertionError("unreachable")
+
+    def close(self) -> None:
+        for fd in (*self.shelves.values(), self.fd):
+            os.close(fd)
+
+    def shelf(self, kind: str) -> int:
+        """The handle on published/ or rejected/, opened (and made) the first time something goes there."""
+        if kind not in self.shelves:
+            path = {"published": self.folders.published, "rejected": self.folders.rejected}[kind]
+            self.shelves[kind] = self.open(path, True, self.fd if path.parent == self.folders.inbox else None)
+        return self.shelves[kind]
+
+    def is_shelf_name(self, name: str) -> bool:
+        return any(path.parent == self.folders.inbox and path.name == name for path in (self.folders.published, self.folders.rejected))
+
+    def names(self) -> list[str]:
+        """Every entry that ends in .md, of any kind and with any name, in name order."""
+        with os.scandir(self.fd) as entries:
+            return sorted(entry.name for entry in entries if entry.name.endswith(".md"))
+
+    def read(self, name: str) -> bytes:
+        return rel.read_regular(name, dir_fd=self.fd)
+
+    def has_folder(self, name: str) -> bool:
+        """A folder or a link under the name: either is an image folder that was dropped."""
+        try:
+            mode = os.lstat(name, dir_fd=self.fd).st_mode
+        except FileNotFoundError:
+            return False
+        return stat.S_ISDIR(mode) or stat.S_ISLNK(mode)
+
+    def hold_images(self, slug: str, target: Path) -> list[str]:
+        return rel.hold_folder(slug, target, dir_fd=self.fd)
+
+    def rename(self, name: str, shelf: int, target: str) -> None:
+        try:
+            os.rename(name, target, src_dir_fd=self.fd, dst_dir_fd=shelf)
+        except OSError as error:
+            if error.errno == errno.EXDEV:
+                raise Parked("folders", "published/ and rejected/ are on another file system than the inbox. "
+                                        "The publisher moves a file by renaming it, and that cannot cross file systems.") from None
+            raise
+
+    def archive(self, name: str, slug: str | None, kind: str, as_name: str | None = None) -> str:
+        """Move the drop, and the image folder of its slug when it has one, out of the inbox into
+        published/ or rejected/, and return the name the drop has there. What the shelf holds under that
+        name is replaced, never written through. A link in the inbox is moved as a link."""
+        shelf = self.shelf(kind)
+        target = free_name(shelf, as_name or name)
+        clear(shelf, target)
+        self.rename(name, shelf, target)
+        if slug and self.has_folder(slug) and not self.is_shelf_name(slug):
+            clear(shelf, slug)
+            self.rename(slug, shelf, slug)
+        return target
+
+    def write_reason(self, kind: str, name: str, text: str) -> str:
+        """A reason file, made new: written under a name of its own choosing that did not exist, then
+        renamed to the one it should have. A rename puts a new file in the place of a link or of an old
+        reason; it never opens what was there, so no link can lead the text anywhere. Returns the name used."""
+        shelf = self.shelf(kind)
+        temp = f".reason-{secrets.token_hex(8)}.tmp"
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=shelf)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(text)
+            final = free_name(shelf, name)
+            os.rename(temp, final, src_dir_fd=shelf, dst_dir_fd=shelf)
+        except BaseException:
+            try:
+                os.unlink(temp, dir_fd=shelf)
+            except OSError:
+                pass
+            raise
+        return final
+
+
+def reject(name: str, slug: str | None, reasons: list[str], inbox: Inbox, settings: Settings, dry_run: bool) -> None:
+    """Refuse a drop: its file (and the image folder of its slug, when there is a slug) go to rejected/, and
+    a reason file goes beside them. A name of the safe shape is kept; any other gets the door's own."""
+    settings.log(f"REJECT {label(name)}: {len(reasons)} reason(s)")
     for r in reasons:
         settings.log(f"   - {r}")
     if dry_run:
         return
-    stem = md.stem
-    move_drop(md, slug, folders.rejected, folders)
-    (folders.rejected / f"{stem}.reason.txt").write_text("\n".join(reasons) + "\n")
-    settings.chat(f"[site-publisher] REJECTED {label(md)}: {len(reasons)} reason(s). Reasons in "
-                  f"output/publish/rejected/{label(Path(stem))}.reason.txt. Nothing was pushed. Fix and re-drop the file.")
+    moved = inbox.archive(name, slug, "rejected", name if SAFE_DROP.fullmatch(name) else door_name(name))
+    reason = inbox.write_reason("rejected", moved[:-len(".md")] + ".reason.txt", "\n".join(reasons) + "\n")
+    settings.chat(f"[site-publisher] REJECTED {label(name)}: {len(reasons)} reason(s). Reasons in "
+                  f"output/publish/rejected/{reason}. Nothing was pushed. Fix and re-drop the file.")
 
 
-def read_drop(md: Path, folders: Folders, settings: Settings, deny_terms: list[str], hold: Path) -> Source:
+def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str], hold: Path) -> Source:
     """One dropped file as a Source, after every check that needs only the file itself. `hold`
     is an empty folder of the publisher's own: the image folder is copied there once, and that
     copy is what is scanned and what is published."""
     try:
         # Windows line ends become plain ones, as they did when the old publisher read the file as text
-        text = rel.read_regular(md).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        text = inbox.read(name).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         raise Refused(["the drop is not UTF-8 text"]) from None
     except OSError:
@@ -188,19 +327,17 @@ def read_drop(md: Path, folders: Folders, settings: Settings, deny_terms: list[s
         fm, body = rel.parse_source(text, settings.now().date())
     except Exception as e:
         raise Refused([f"frontmatter: {e}"]) from None
-    slug = fm.get("slug") or md.stem
+    slug = fm.get("slug") or name[:-len(".md")]
     if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
-        raise Refused([f"slug {slug!r} must be lowercase-kebab"])
-
-    img = md.parent / slug
-    if img in (folders.published, folders.rejected):
+        raise Refused([f"slug {rel.shorter(repr(slug), 80)} must be lowercase-kebab"])
+    if inbox.is_shelf_name(slug):
         raise Refused([f"slug {slug!r} is the name of one of the publisher's own folders; choose another"])
 
     # Pass 1: the source
     reasons = rel.pii_scan(text, deny_terms, "markdown")
     (hold / "source.md").write_text(text, encoding="utf-8")
-    has_images = img.is_dir() or img.is_symlink()
-    image_reasons = rel.hold_folder(img, hold / slug) if has_images else []
+    has_images = inbox.has_folder(slug)
+    image_reasons = inbox.hold_images(slug, hold / slug) if has_images else []
     reasons += settings.gitleaks(hold, "source")
     reasons += image_reasons
     if reasons:
@@ -208,14 +345,21 @@ def read_drop(md: Path, folders: Folders, settings: Settings, deny_terms: list[s
 
     body, poems = rel.map_poem(body)
     mapped = [f'{poems} poem wrapper{"" if poems == 1 else "s"} to class="poem"'] if poems else []
-    return Source(name=label(md), slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
+    return Source(name=label(name), slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
                   hero=fm.get("hero"), body=body, images=hold / slug if has_images else None, mapped=mapped)
 
 
-def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str], dry_run: bool) -> bool:
+def process(name: str, inbox: Inbox, folders: Folders, settings: Settings, deny_terms: list[str], dry_run: bool) -> bool:
     """One inbox file, start to finish. True when nothing needs attention: published, updated,
     skipped, or a clean dry run. False when rejected or pushed and not live. Parked is raised."""
-    say, slug, name = settings.log, md.stem, label(md)
+    say, shown = settings.log, label(name)
+    if not SAFE_DROP.fullmatch(name):
+        given = door_name(name)
+        reject(name, None, [f"file name {shown!r}: a drop is named <slug>.md, the slug being lower-case letters, digits and "
+                            f"hyphens, 3 to 81 long. The publisher did not read this file; it is in rejected/ as {given}."],
+               inbox, settings, dry_run)
+        return False
+    slug = name[:-len(".md")]
     state = rel.read_state(settings.state_file)
     pending = state.setdefault("pending", {})
     note = lambda outcome: f" (mapped: {', '.join(outcome.mapped)})" if outcome.mapped else ""
@@ -233,32 +377,32 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
     def announce(outcome: Outcome) -> None:
         word = pending.get(outcome.slug, {}).get("word") or ("PUBLISHED" if outcome.new else "UPDATED")
         if outcome.kind == "not-live":
-            say(f"PUSHED {name}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
+            say(f"PUSHED {shown}: pushed, not live yet (commit {outcome.commit[:7]}); not announced as {word}{note(outcome)}")
             settings.chat(f"[site-publisher] PUSHED \"{outcome.title}\": pushed, not live yet. Commit {outcome.commit[:7]}. "
                           f"{outcome.url} did not show it within {rel.LIVE_WAIT // 60} minutes, so it is not announced as {word}. "
                           "Leave the file where it is: the publisher looks again on its next run.")
             return
         if pending.pop(outcome.slug, None) is not None:
             rel.write_state(settings.state_file, state)
-        move_drop(md, outcome.slug, folders.published, folders)
-        say(f"{word} {name} -> {outcome.url}{note(outcome)}")
+        inbox.archive(name, outcome.slug, "published")
+        say(f"{word} {shown} -> {outcome.url}{note(outcome)}")
         how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
         settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
                       "Source moved to output/publish/published/.")
 
     with tempfile.TemporaryDirectory(prefix="drop-") as hold:
         try:
-            source = read_drop(md, folders, settings, deny_terms, Path(hold))
+            source = read_drop(name, inbox, settings, deny_terms, Path(hold))
             slug = source.slug
             ensure_site_checkout(settings)
             outcome = rel.release(source, DOOR, settings, dry_run=dry_run, pushing=remember, announce=announce)
         except Refused as refused:
-            reject(md, slug, refused.reasons, folders, settings, dry_run)
+            reject(name, slug, refused.reasons, inbox, settings, dry_run)
             return False
 
     address = rel.build.post_url(slug)
     if outcome.kind == "dry-run":
-        say(f"DRY-RUN OK {name} -> {address} (clean; not committed){note(outcome)}")
+        say(f"DRY-RUN OK {shown} -> {address} (clean; not committed){note(outcome)}")
         return True
     if outcome.kind == "skip":
         waiting = pending.get(slug)
@@ -274,11 +418,11 @@ def process(md: Path, folders: Folders, settings: Settings, deny_terms: list[str
                 outcome.new = waiting["word"] == "PUBLISHED"
                 announce(outcome)
                 return True
-            say(f"PUSHED {name}: still not live (commit {str(waiting.get('commit'))[:7]})")
+            say(f"PUSHED {shown}: still not live (commit {str(waiting.get('commit'))[:7]})")
             return False
-        say(f"SKIP {name}: {address} is already published and would not change; not announced")
+        say(f"SKIP {shown}: {address} is already published and would not change; not announced")
         if not dry_run:
-            move_drop(md, slug, folders.published, folders)
+            inbox.archive(name, slug, "published")
         return True
     return outcome.kind in ("published", "updated")
 
@@ -313,28 +457,36 @@ def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
             park("the inbox", Parked("folders", f"{', '.join(odd)} is a symbolic link or not a folder. "
                                                 "The publisher reads and writes real folders only."), settings, dry_run)
             return 1
-        if not dry_run:
-            folders.inbox.mkdir(parents=True, exist_ok=True)
-        inbox = sorted(p for p in folders.inbox.glob("*.md"))
-        if not inbox:
+        try:
+            inbox = Inbox(folders, create=not dry_run)
+        except FileNotFoundError:
             return 0
-        settings.log(f"inbox: {len(inbox)} file(s){' (dry-run)' if dry_run else ''}")
-        rc = 0
-        for md in inbox:
-            try:
-                if not process(md, folders, settings, deny_terms, dry_run):
+        except Parked as parked:
+            park("the inbox", parked, settings, dry_run)
+            return 1
+        try:
+            names = inbox.names()
+            if not names:
+                return 0
+            settings.log(f"inbox: {len(names)} file(s){' (dry-run)' if dry_run else ''}")
+            rc = 0
+            for name in names:
+                try:
+                    if not process(name, inbox, folders, settings, deny_terms, dry_run):
+                        rc = 1
+                except Parked as parked:
+                    park(label(name), parked, settings, dry_run)
+                    return 1  # whatever is wrong is not this file, so the files after it wait too
+                except Exception as e:
+                    settings.log(f"ERROR {label(name)}: {rel.one_line(e)}")
                     rc = 1
-            except Parked as parked:
-                park(label(md), parked, settings, dry_run)
-                return 1  # whatever is wrong is not this file, so the files after it wait too
-            except Exception as e:
-                settings.log(f"ERROR {label(md)}: {e}")
-                rc = 1
-            else:
-                state = rel.read_state(settings.state_file)
-                if not dry_run and state.pop("parked", None) is not None:
-                    rel.write_state(settings.state_file, state)
-        return rc
+                else:
+                    state = rel.read_state(settings.state_file)
+                    if not dry_run and state.pop("parked", None) is not None:
+                        rel.write_state(settings.state_file, state)
+            return rc
+        finally:
+            inbox.close()
 
 
 def selftest() -> int:

@@ -234,8 +234,19 @@ class Scratch:
         return out[0], [line for line in out[1:] if line]
 
     def reasons(self, name: str) -> str:
-        path = self.folders.rejected / f"{Path(name).stem}.reason.txt"
+        """The reason file of a refused drop, under the name the door gave the drop: its own when that is a
+        safe one, else the door's."""
+        kept = name if b2_publish.SAFE_DROP.fullmatch(name) else b2_publish.door_name(name)
+        path = self.folders.rejected / f"{kept[:-3]}.reason.txt"
         return path.read_text() if path.is_file() else ""
+
+    def rejected_names(self) -> list[str]:
+        return sorted(p.name for p in self.folders.rejected.iterdir()) if self.folders.rejected.is_dir() else []
+
+    def tree(self, folder: Path | None = None) -> list[str]:
+        """Every path under a folder (the inbox by default), links listed as links and never followed."""
+        base = folder or self.inbox
+        return sorted(str(p.relative_to(base)) for p in base.rglob("*"))
 
     def log_has(self, start: str) -> list[str]:
         return [line for line in self.logged if line.startswith(start)]
@@ -300,7 +311,7 @@ def reserved_names_are_refused(make) -> None:
     same(len(s.said), len(names), "one REJECTED line each")
     s.drop("og.md")   # the folder of share images; too short to be a slug at all
     same(s.run(), 1, "exit code")
-    assert "must be lowercase-kebab" in s.reasons("og.md"), s.reasons("og.md")
+    assert "a drop is named <slug>.md" in s.reasons("og.md"), s.reasons("og.md")
 
 
 def again_and_the_same_is_skipped(make) -> None:
@@ -388,7 +399,7 @@ def missing_keys_and_bad_slugs_are_rejected(make) -> None:
     same(s.run(), 1, "exit code")
     for name, reason in [("no-title", "frontmatter missing 'title'"), ("no-date", "frontmatter missing 'date'"),
                          ("no-excerpt", "frontmatter missing 'excerpt'"), ("no-front-matter", "no YAML frontmatter"),
-                         ("Bad_Slug", "must be lowercase-kebab"), ("fine-name", "must be lowercase-kebab"),
+                         ("Bad_Slug", "a drop is named <slug>.md"), ("fine-name", "must be lowercase-kebab"),
                          ("bad-yaml", "frontmatter: while parsing a flow sequence")]:
         assert reason in s.reasons(name + ".md"), f"{name}: {s.reasons(name + '.md')!r}"
     same(s.commits(), 1, "commits on master")
@@ -796,6 +807,161 @@ def a_drop_named_after_a_publisher_folder_moves_nothing_else(make) -> None:
     same(sorted(p.name for p in s.inbox.iterdir()), ["published", "rejected"], "the inbox")
     same(sorted(p.name for p in s.folders.rejected.iterdir()),
          ["published.md", "published.reason.txt", "some-name.md", "some-name.reason.txt"], "rejected/")
+
+
+def odd_file_names_are_moved_aside_and_nothing_else_moves(make) -> None:
+    """Only a name of lowercase letters, digits and hyphens, 3 to 81 long, then .md, is read as a drop. Any
+    other name is moved to rejected/ under a name the door chooses, with a reason, and no folder of the
+    publisher's own is touched: on Python 3.13 a name of dots alone once reduced to the inbox itself."""
+    s = make()
+    s.drop("a-new-essay.md")
+    s.run()
+    s.drop("kept-waiting.md", "See [[A Vault Note]].\n")
+    s.run()
+    held = {name: (s.inbox / name).read_bytes() for name in s.tree() if (s.inbox / name).is_file()}
+    odd = ["...md", "..md", ".md", ".hidden.md", "Upper_Case.md", "a b.md", "\u00e9t\u00e9.md", "ab.md", "x" * 90 + ".md",
+           "line\nbreak.md", "-dash.md", "dot.in.name.md"]
+    for name in odd:
+        (s.inbox / name).write_text("not a post\n")
+    (s.inbox / "folder-drop.md").mkdir()      # a good name, but a folder: refused for that, and moved whole
+    s.drop("still-waiting.md")
+    same(s.run(), 1, "exit code")
+    after = {name: (s.inbox / name).read_bytes() for name in s.tree() if (s.inbox / name).is_file()}
+    for name, was in held.items():
+        same(after.get(name), was, f"{name} after the run")
+    same(s.inbox_files(), [], "files left in the inbox")
+    same(sorted(p.name for p in s.inbox.iterdir()), ["published", "rejected"], "the inbox")
+    assert (s.folders.published / "still-waiting.md").is_file(), "the clean drop beside them was not published"
+    moved = [name for name in s.rejected_names() if name.endswith(".md") and name not in ("kept-waiting.md", "folder-drop.md")]
+    same(len(moved), len(odd), "files moved to rejected/ for their names")
+    for name in moved:
+        assert b2_publish.SAFE_DROP.fullmatch(name), f"the door chose {name!r}, which is not a safe name"
+        reason = s.folders.rejected / (name[:-3] + ".reason.txt")
+        assert reason.is_file() and "file name" in reason.read_text(), f"{name}: {reason}"
+    assert (s.folders.rejected / "folder-drop.md").is_dir() and "not a regular file" in s.reasons("folder-drop.md")
+    same(sorted(b2_publish.door_name(name) for name in odd), sorted(moved), "the names are the door's, from the name alone")
+    same(len(s.log_has("REJECT")), len(odd) + 2, "REJECT lines")
+    assert all("\n" not in line for line in s.logged + s.said), "a file name started a second line"
+
+
+def reason_files_never_follow_links(make) -> None:
+    """The door writes into rejected/ and published/ through handles on the folders, makes each file new, and
+    never opens a name the drop could have made a link: a link there is replaced, and what it pointed at is
+    left as it was. A folder in the way gets the file under another name."""
+    s = make()
+    outside = s.folder / "outside-the-inbox.txt"
+    outside.write_text("the host user's own file\n")
+    deny_before = s.settings.deny_file.read_text()
+    s.folders.rejected.mkdir()
+    (s.folders.rejected / "notes.reason.txt").symlink_to(outside)
+    (s.folders.rejected / "aaa-first.reason.txt").symlink_to(s.settings.deny_file)
+    (s.folders.rejected / "dangling.reason.txt").symlink_to(s.folder / "does-not-exist.txt")
+    (s.folders.rejected / "moved.md").symlink_to(outside)
+    (s.folders.rejected / "pic-dir").symlink_to(s.folder)
+    s.drop("notes.md", front="slug: Bad\n")
+    (s.inbox / "aaa-first.md").write_text("no front matter\n")
+    (s.inbox / "dangling.md").write_text("no front matter\n")
+    (s.inbox / "moved.md").write_text("no front matter\n")
+    same(s.run(), 1, "exit code")
+    same(outside.read_text(), "the host user's own file\n", "a file a link in rejected/ pointed at")
+    same(s.settings.deny_file.read_text(), deny_before, "the deny list")
+    assert not (s.folder / "does-not-exist.txt").exists(), "a dangling link was followed and its target made"
+    for name in ("notes", "aaa-first", "dangling"):
+        path = s.folders.rejected / f"{name}.reason.txt"
+        assert path.is_file() and not path.is_symlink() and path.read_text().strip(), f"{name}: reason is not a new regular file"
+    assert (s.folders.rejected / "moved.md").is_file() and not (s.folders.rejected / "moved.md").is_symlink()
+    # an essay that names a deny term is still refused afterwards, because the list was never touched
+    s.drop("the-neighbours.md", "Plantedname lives next door.\n")
+    same(s.run(), 1, "exit code")
+    assert "deny-term" in s.reasons("the-neighbours.md") and s.on_master("content/posts/the-neighbours.md") is None
+    # a folder where the reason file goes: the reason is kept under another name, the drop is still moved, Konrad is told
+    t = make()
+    (t.folders.rejected / "notes.reason.txt").mkdir(parents=True)
+    (t.folders.rejected / "notes.reason.txt" / "kept.txt").write_text("someone's\n")
+    t.drop("notes.md", front="slug: Bad\n")
+    same(t.run(), 1, "exit code")
+    assert not t.log_has("ERROR"), t.logged
+    same(len(t.said), 1, "chat lines")
+    assert (t.folders.rejected / "notes.md").is_file() and (t.folders.rejected / "notes.reason.txt" / "kept.txt").is_file()
+    named = [name for name in t.rejected_names() if name.endswith(".reason.txt") and name != "notes.reason.txt"]
+    same(len(named), 1, "reason files under another name")
+    assert named[0] in t.said[0] and "must be lowercase-kebab" in (t.folders.rejected / named[0]).read_text(), (named, t.said)
+    # a link in the archive slot of an essay with pictures: the link is replaced, what it points at keeps its files
+    u = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    elsewhere = u.folder / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "theirs.txt").write_text("not the door's\n")
+    u.folders.published.mkdir()
+    (u.folders.published / "with-a-picture").symlink_to(elsewhere)
+    (u.folders.published / "with-a-picture.md").symlink_to(elsewhere / "theirs.txt")
+    (u.inbox / "with-a-picture").mkdir()
+    (u.inbox / "with-a-picture" / "hero.png").write_bytes(png)
+    u.drop("with-a-picture.md", front="hero: hero.png\n")
+    same(u.run(), 0, "exit code")
+    same(sorted(p.name for p in elsewhere.iterdir()), ["theirs.txt"], "the folder a link in published/ pointed at")
+    same((elsewhere / "theirs.txt").read_text(), "not the door's\n", "the file a link in published/ pointed at")
+    assert (u.folders.published / "with-a-picture" / "hero.png").is_file() and not (u.folders.published / "with-a-picture").is_symlink()
+
+
+def the_door_keeps_the_folders_it_opened(make) -> None:
+    """The side folders are opened once, without following a link, and used through that handle. A folder
+    swapped for a link while the run is going is not written through; the run that meets one does nothing."""
+    s = make()
+    elsewhere = s.folder / "elsewhere"
+    elsewhere.mkdir()
+    s.drop("first-bad.md", "See [[A Vault Note]].\n")
+    s.drop("second-bad.md", "See [[A Vault Note]].\n")
+    calls: list[str] = []
+    inner = s.settings.gitleaks
+
+    def swap(path: Path, label: str) -> list[str]:
+        calls.append(label)
+        if calls.count("source") == 2 and label == "source":   # the first reject is done; rejected/ was opened for it
+            s.folders.rejected.rename(s.folder / "rejected-moved")
+            s.folders.rejected.symlink_to(elsewhere)
+        return inner(path, label)
+
+    s.settings.gitleaks = swap
+    s.run()
+    same(sorted(p.name for p in elsewhere.iterdir()), [], "the folder the swapped link points at")
+    same(sorted(p.name for p in (s.folder / "rejected-moved").iterdir() if p.name.endswith(".md")), ["first-bad.md", "second-bad.md"],
+         "both rejected drops went into the folder that was opened")
+    # a folder that is a link before the first use is not written through either
+    t = make()
+    elsewhere = t.folder / "elsewhere"
+    elsewhere.mkdir()
+    t.drop("first-bad.md", "See [[A Vault Note]].\n")
+    inner = t.settings.gitleaks
+
+    def swap_first(path: Path, label: str) -> list[str]:
+        if label == "source" and not t.folders.rejected.is_symlink():
+            t.folders.rejected.symlink_to(elsewhere)      # after the run's own check of the folders, before its first use
+        return inner(path, label)
+
+    t.settings.gitleaks = swap_first
+    same(t.run(), 1, "exit code")
+    same(sorted(p.name for p in elsewhere.iterdir()), [], "the folder the link points at")
+    same(t.inbox_files(), ["first-bad.md"], "the drop stays where it is")
+    assert len(t.said) == 1 and "PARKED" in t.said[0] and "symbolic link or not a folder" in t.said[0], t.said
+
+
+def a_move_across_file_systems_parks_the_run(make) -> None:
+    """Files go to published/ and rejected/ by renaming, which cannot cross file systems: the door says so
+    once and leaves the drop, where it once copied."""
+    s = make()
+    drop = s.drop("a-new-essay.md", front="slug: Bad\n")
+    real = b2_publish.os.rename
+
+    def across(*args, **how):
+        raise OSError(18, "Invalid cross-device link")
+
+    b2_publish.os.rename = across
+    try:
+        same(s.run(), 1, "exit code")
+    finally:
+        b2_publish.os.rename = real
+    assert drop.is_file() and len(s.said) == 1 and "PARKED" in s.said[0] and "another file system" in s.said[0], s.said
 
 
 def a_title_or_a_file_name_cannot_forge_a_line(make) -> None:
@@ -1289,6 +1455,10 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_picture_swapped_after_the_scan_is_not_published,
     the_publishers_folders_must_be_real_folders,
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
+    odd_file_names_are_moved_aside_and_nothing_else_moves,
+    reason_files_never_follow_links,
+    the_door_keeps_the_folders_it_opened,
+    a_move_across_file_systems_parks_the_run,
     a_title_or_a_file_name_cannot_forge_a_line,
     a_leftover_in_dist_cannot_ride,
     pushed_and_not_live_is_said_as_that,
