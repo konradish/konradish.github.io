@@ -511,7 +511,11 @@ def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
         except BlockingIOError:
             settings.log("another run holds the lock; exiting")
             return 0
-        deny_terms = rel.load_deny_terms(settings.deny_file)
+        try:
+            deny_terms = rel.load_deny_terms(settings.deny_file)
+        except Parked as parked:
+            park("the deny list", parked, settings, dry_run)
+            return 1
         odd = odd_folders(folders)
         if odd:
             park("the inbox", Parked("folders", f"{', '.join(odd)} is a symbolic link or not a folder. "

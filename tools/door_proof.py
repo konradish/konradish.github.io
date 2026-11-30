@@ -94,7 +94,8 @@ class Run:
         self.folders = b2_publish.Folders(inbox=inbox, published=inbox / "published", rejected=inbox / "rejected",
                                           lock=folder / "lock")
         deny = folder / "deny-terms.txt"
-        deny.write_text("# empty, for this proof only\n")
+        # one made-up term that no essay holds: a list with no term parks the run. The real list is counted against separately.
+        deny.write_text("# made up, for this proof only\nzz-proof-placeholder-term\n")
         self.said: list[str] = []
         self.logged: list[str] = []
         gate = (lambda tree: [] if not (tree / "content/posts" / f"{self.slug}.md").exists() else rel.run_gate(tree)) \

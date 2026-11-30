@@ -168,10 +168,19 @@ def sh(args: list[str], cwd: Path | None = None) -> str:
 
 
 def load_deny_terms(path: Path) -> list[str]:
+    """The terms in the deny list, one to a line. A list that is not there, or that has no term in it (only comments
+    and blank lines, an empty file), is the site's host at fault and not the essay: a list with nothing in it
+    would let every essay through. It parks the run, which says so once in the chat."""
     if not path.exists():
-        raise SystemExit(f"deny list missing: {path} -- refusing to publish without it")
-    terms = [ln.strip() for ln in path.read_text().splitlines()]
-    return [t for t in terms if t and not t.startswith("#")]
+        raise Parked("deny list", f"the deny list {path.name} is not at {path.parent}, so nothing can be checked against it")
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Parked("deny list", f"the deny list {path.name} cannot be read ({type(error).__name__})") from None
+    terms = [t for t in (ln.strip() for ln in lines) if t and not t.startswith("#")]
+    if not terms:
+        raise Parked("deny list", f"the deny list {path.name} has no term in it (only comments and blank lines), which would let every essay through")
+    return terms
 
 
 # ---------------------------------------------------------------- what a scan reads
@@ -431,6 +440,10 @@ def gitleaks_scan(path: Path, label: str) -> list[str]:
                 ["gitleaks", "dir", str(path), "--no-banner", "--redact", "--exit-code", "0", "-r", str(report)],
                 capture_output=True, text=True, timeout=120,
             )
+        except FileNotFoundError as e:
+            # not on this run's PATH (a cron PATH has its own): the scan cannot say anything about the drop, and the
+            # drop is not at fault. It must not be rejected for it.
+            raise Parked("gitleaks", f"gitleaks cannot be run, so no drop can be scanned for secrets: {e}") from None
         except (OSError, subprocess.TimeoutExpired) as e:
             return [f"{label}: gitleaks failed to run: {e}"]
         if r.returncode != 0:

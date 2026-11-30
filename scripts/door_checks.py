@@ -615,7 +615,7 @@ def the_new_essays_own_text_is_caught_in_every_built_file_it_is_in(make) -> None
 
     for key, how in carriers.items():
         open_site = make()
-        open_site.settings.deny_file.write_text("# nothing\n")
+        open_site.settings.deny_file.write_text("# no term that the essay holds\nzz-no-such-term\n")
         same(attempt(open_site, key, how).kind, "published", f"{key} with no deny list")
         with tempfile.TemporaryDirectory(dir=open_site.folder) as tmp:   # what the build puts on the site, and where the term is
             rel.export(open_site.origin, "master", Path(tmp) / "tree")

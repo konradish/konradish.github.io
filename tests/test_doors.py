@@ -18,6 +18,7 @@ they would start the doors again; the gate a person or the host's build runs inc
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shutil
 import sys
@@ -81,19 +82,44 @@ def test_the_real_gitleaks_catches_a_token_in_the_source_and_in_what_the_build_a
     door_checks.gitleaks_reads_what_the_build_adds(real)
 
 
-def test_a_gitleaks_that_cannot_run_is_a_reason_not_a_pass(tmp_path, monkeypatch):
-    """Fail closed: where the binary is missing, the scan reports a problem and the drop is rejected."""
+def test_a_gitleaks_that_cannot_run_parks_the_run_and_publishes_nothing(tmp_path, monkeypatch):
+    """Fail closed, and not at the essay's fault: where the binary is missing (a cron PATH without it), the scan cannot
+    say anything about the drop, so the run is parked with the drop where it is, Konrad is told once, and nothing is
+    rejected. It was rejected, with the reason "gitleaks failed to run", which told the agent to fix an essay that was fine."""
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "git").symlink_to(shutil.which("git"))
+    path = os.environ["PATH"]
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))   # git, and no gitleaks
     (tmp_path / "x.md").write_text("words\n")
-    reasons = rel.gitleaks_scan(tmp_path, "source")
-    assert len(reasons) == 1 and reasons[0].startswith("source: gitleaks failed to run"), reasons
+    with pytest.raises(rel.Parked) as parked:
+        rel.gitleaks_scan(tmp_path, "source")
+    assert parked.value.kind == "gitleaks" and "cannot be run" in parked.value.message, parked.value.message
     scratch = make(gitleaks=rel.gitleaks_scan)
-    scratch.drop("a-new-essay.md")
+    drop = scratch.drop("a-new-essay.md")
     assert scratch.run() == 1
-    assert "source: gitleaks failed to run" in scratch.reasons("a-new-essay.md")
-    assert scratch.commits() == 1
+    assert drop.is_file() and not scratch.folders.rejected.exists() and scratch.commits() == 1
+    assert len(scratch.said) == 1 and scratch.said[0].startswith("[site-publisher] PARKED a-new-essay.md: not published, and the essay is not at fault")
+    assert scratch.run() == 1 and len(scratch.said) == 1, "said once"
+    monkeypatch.setenv("PATH", path)
+    assert scratch.run() == 0 and scratch.on_master("content/posts/a-new-essay.md") is not None
+
+
+@pytest.mark.parametrize("contents", [None, "", "# only a comment\n\n   \n", "\ufeff# a byte order mark and nothing else\r\n"])
+def test_a_deny_list_that_is_missing_or_has_no_term_parks_the_run(contents):
+    """A list with no term in it allowed everything, and a missing one stopped the cron run with a line in its log and
+    nothing in the chat. Both are now a parked run: nothing is published, the drop stays, Konrad is told once."""
+    scratch = make()
+    if contents is None:
+        scratch.settings.deny_file.unlink()
+    else:
+        scratch.settings.deny_file.write_text(contents)
+    drop = scratch.drop("a-new-essay.md", "The zebrafish lives at Plantedname.\n")
+    assert scratch.run() == 1
+    assert drop.is_file() and not scratch.folders.rejected.exists() and scratch.commits() == 1
+    assert len(scratch.said) == 1 and "PARKED the deny list" in scratch.said[0] and str(scratch.settings.deny_file.name) in scratch.said[0], scratch.said
+    assert scratch.run() == 1 and len(scratch.said) == 1, "said once"
+    scratch.settings.deny_file.write_text("\n".join(door_checks.DENY) + "\n")
+    assert scratch.run() == 1 and "deny-term" in scratch.reasons("a-new-essay.md")
 
 
 def test_what_is_staged_is_compared_with_what_was_built(tmp_path):
