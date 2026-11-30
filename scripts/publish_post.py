@@ -11,10 +11,14 @@ The post is Markdown with front matter: title, date, tags, excerpt, optional slu
 Pictures go in a folder beside the file, named after the slug. Keep drafts outside this
 repository (it is public).
 
-A line that is only an HTML comment with the words PUBLISH BOUNDARY, for example
+An HTML comment that holds the words PUBLISH BOUNDARY (in capitals), on one line or over
+several, for example
     <!-- PUBLISH BOUNDARY: everything below is vault-only -->
-ends the text that is published. Nothing below it leaves the file, and the door prints how
-many lines it left out. An Obsidian wiki-link above the boundary stops the door.
+ends the text that is published. Everything from the start of that comment leaves nothing
+in the record or on any page, and the door prints how many lines it left out (or that the
+file has no boundary). If the words appear in any other form, or the comment is never
+closed, or the words are inside a code fence, the door refuses and says why. An Obsidian
+wiki-link above the boundary stops the door too.
 
 The steps are the ones in scripts/release.py, which the Bridge-2 publisher shares. This door
 differs in three things: the record says author konrad, the source is a file you name, and
@@ -70,8 +74,11 @@ def read_post(path: Path, settings: Settings, say: Callable[[str], None]) -> Sou
     if not path.is_file():
         raise Refused([f"{path}: no such file"])
     text, left_out = rel.cut_at_boundary(path.read_text(encoding="utf-8"))
-    if left_out is not None:
-        say(f"Publish boundary: left out {left_out} line{'' if left_out == 1 else 's'} below it.")
+    if left_out is None:
+        say("Publish boundary: none in this file. All of it is published.")
+    else:
+        say(f"Publish boundary: left out {left_out} line{'' if left_out == 1 else 's'}, from the comment that holds the words "
+            f"{rel.BOUNDARY_WORDS} to the end.")
     try:
         fm, body = rel.parse_source(text, settings.now().date())
     except Exception as e:

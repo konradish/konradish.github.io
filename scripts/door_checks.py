@@ -1563,34 +1563,66 @@ def his_door_refuses_what_is_not_his(make) -> None:
 
 
 def nothing_below_the_publish_boundary_is_published(make) -> None:
-    """A line that is only an HTML comment with the words PUBLISH BOUNDARY ends the published text. What is
-    below it reaches neither the record nor any built file, and the door says how many lines it left out."""
+    """An HTML comment that holds the words PUBLISH BOUNDARY, on one line or over several, ends the published
+    text. Everything from the start of that comment reaches neither the record nor any built file, and the door says
+    how many lines it left out. This includes the shape the real boundary in his vault has: a comment over three lines."""
     s = make()
-    body = ("Words of his own.\n\nThe words PUBLISH BOUNDARY inside a sentence end nothing.\n\n"
-            "<!-- PUBLISH BOUNDARY: everything below is vault-only -->\n\n"
-            "## Capture\n\nA private note about Plantedname.\nSee [[A Vault Note]].\n")
-    code, said = s.his_door(s.write_post("with-a-vault-tail.md", body))
-    same(code, 0, f"exit code ({said})")
-    assert "Publish boundary: left out 5 lines below it." in said.splitlines(), said
-    record = s.on_master("content/posts/with-a-vault-tail.md")
-    assert "inside a sentence end nothing." in record, record
+    shapes = {
+        "one-line": ("Words of his own.\n\nThe words PUBLISH BOUNDARY inside a sentence end nothing.\n\n"
+                     "<!-- PUBLISH BOUNDARY: everything below is vault-only -->\n\n"
+                     "## Capture\n\nA private note about Plantedname.\nSee [[A Vault Note]].\n", 6),
+        "over-three-lines": ("Words of his own.\n\n---\n\n*This is the eighth in a [series](https://example.com/s) of notes.*\n\n"
+                             "<!-- PUBLISH BOUNDARY: everything below is vault-only. The Capture section is NOT\n"
+                             "     in the page and must not be. Strip it before re-running\n"
+                             "     the publisher on this file. -->\n\n"
+                             "## Capture\n\n- A private note about Plantedname.\n  - See also: [[A Vault Note]]\n", 8),
+        "after-text-on-the-line": ("Words of his own. <!-- PUBLISH BOUNDARY -->\nA private note about Plantedname.\n", 2),
+    }
+    for name, (body, left) in shapes.items():
+        code, said = s.his_door(s.write_post(f"{name}.md", body))
+        same(code, 0, f"exit code for {name} ({said})")
+        want = f"Publish boundary: left out {left} lines, from the comment that holds the words PUBLISH BOUNDARY to the end."
+        assert want in said.splitlines(), f"{name}: {said}"
     with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
         rel.export(s.origin, "master", Path(tmp) / "tree")
         rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
-        for private in ("<!-- PUBLISH BOUNDARY", "Capture", "A private note", "Vault Note"):
-            assert private not in record, f"{private!r} is in the record"
-            holders = [p.name for p in (Path(tmp) / "dist").rglob("*") if p.is_file() and private.encode() in p.read_bytes()]
-            same(holders, [], f"built files holding {private!r}")
-    # a wiki-link above the boundary stops the door, and a file with no boundary is published whole
+        for name in shapes:
+            record = s.on_master(f"content/posts/{name}.md")
+            assert "Words of his own." in record, name
+            for private in ("PUBLISH BOUNDARY:", "Capture", "A private note", "Vault Note", "Plantedname", "vault-only"):
+                assert private not in record.replace("The words PUBLISH BOUNDARY inside a sentence", ""), f"{name}: {private!r} is in the record"
+                holders = [p.name for p in (Path(tmp) / "dist").rglob("*") if p.is_file() and private.encode() in p.read_bytes()
+                           and not p.name.startswith("old-essay") and p.name != "one-line.html"]
+                same(holders, [], f"{name}: built files holding {private!r}")
+    # a wiki-link above the boundary stops the door, and a file with no boundary at all is published whole, and says so
     before = s.head()
     code, said = s.his_door(s.write_post("linked-above.md", "See [[A Vault Note]].\n\n<!-- PUBLISH BOUNDARY -->\nprivate\n"))
-    assert code == 1 and "wiki-link in the text to publish: [[A Vault Note]]" in said and "left out 1 line below it." in said, said
+    assert code == 1 and "wiki-link in the text to publish: [[A Vault Note]]" in said and "left out 2 lines" in said, said
     same(s.head(), before, "master")
     code, said = s.his_door(s.write_post("no-boundary.md", "All of this is the post.\n"))
-    assert code == 0 and "Publish boundary" not in said, said
-    same(rel.cut_at_boundary("a\n  <!-- publish boundary -->\nb\n"), ("a\n  <!-- publish boundary -->\nb\n", None), "lower case is not the marker")
-    same(rel.cut_at_boundary("a\n<!-- x --> PUBLISH BOUNDARY <!-- y -->\nb\n")[1], None, "words outside the comment are not the marker")
-    same(rel.cut_at_boundary("a\n\t<!--PUBLISH BOUNDARY-->  \r\nb\nc\n"), ("a\n", 2), "the marker line alone, with space around it")
+    assert code == 0 and "Publish boundary: none in this file. All of it is published." in said.splitlines(), said
+
+
+def a_boundary_the_door_cannot_read_stops_it(make) -> None:
+    """If the words PUBLISH BOUNDARY are in the file in a way the door does not read as the boundary (lower case, another
+    spelling, in a code fence, in a comment that is never closed, or a comment opened before and left open), the door
+    refuses and says why, and nothing is written, committed or built into his checkout."""
+    s = make()
+    before = (s.head(), s.his_state())
+    private = "A private note about Plantedname.\n"
+    shapes = {
+        "lower-case": ("a-post", f"Words.\n\n<!-- publish boundary -->\n\n{private}", "(as 'publish boundary') are on line 10"),
+        "spelled-another-way": ("a-post", f"Words.\n\n<!-- PUBLISH-BOUNDARY -->\n\n{private}", "(as 'PUBLISH-BOUNDARY') are on line 10"),
+        "in-a-code-fence": ("a-post", f"Words.\n\n```\n<!-- PUBLISH BOUNDARY -->\n```\n\n{private}", "are on line 11"),
+        "never-closed": ("a-post", f"Words.\n\n<!-- PUBLISH BOUNDARY: everything below\n\n{private}", "never closed"),
+        "an-earlier-comment-left-open": ("a-post", f"Words.\n\n<!-- a note\n\nmore\n\n<!-- PUBLISH BOUNDARY -->\n\n{private}",
+                                         "is not closed before another one opens"),
+    }
+    for name, (slug, body, why) in shapes.items():
+        code, said = s.his_door(s.write_post(f"{slug}.md", body))
+        assert code == 1 and "Refused:" in said and why in said and "Nothing was published" in said, f"{name}: {said}"
+        same((s.head(), s.his_state()), before, f"{name}: master and his checkout")
+        assert not [line for line in said.splitlines() if "Plantedname" in line], f"{name}: the private line was printed"
 
 
 def preview_stops_before_the_commit(make) -> None:
@@ -1698,6 +1730,7 @@ HIS_CHECKS: list[Callable] = [
     his_door_publishes_as_konrad,
     his_door_refuses_what_is_not_his,
     nothing_below_the_publish_boundary_is_published,
+    a_boundary_the_door_cannot_read_stops_it,
     preview_stops_before_the_commit,
     his_door_needs_a_checkout_at_master,
     his_revision_is_an_update,

@@ -75,8 +75,12 @@ PII_PATTERNS = {
     "wiki-link": re.compile(r"\[\[[^\]\n]{1,120}\]\]"),
 }
 
-# A line that is only an HTML comment with these two words ends the text a door may publish.
-BOUNDARY = re.compile(r"[ \t]*<!--(?:(?!-->).)*PUBLISH BOUNDARY(?:(?!-->).)*-->[ \t]*")
+# An HTML comment that holds these two words, in capitals, ends the text a door may publish. The
+# comment may run over any number of lines. Anything that looks like the words in another spelling, or
+# that is not in a comment the door can read, stops the door: a note that was meant to stay private is
+# worse to publish than a post that has to be changed.
+BOUNDARY_WORDS = "PUBLISH BOUNDARY"
+LOOSE_BOUNDARY = re.compile(r"publish[\s_-]*boundary", re.I)
 
 # The pages that list posts. A post changes them; that is what they are for.
 LISTS = ("index.html", "blog.html", "bridge-2.html", "feed.xml", "sitemap.xml")
@@ -523,13 +527,62 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
     return fm, text[m.end():]
 
 
+def fenced_spans(text: str) -> list[tuple[int, int]]:
+    """The stretches of a Markdown text that are fenced code, fence lines included, as offsets. An
+    opening fence with no closing one runs to the end."""
+    spans, start, fence, offset = [], 0, None, 0
+    for line in text.splitlines(keepends=True):
+        mark = FENCE.match(line)
+        if mark and fence is None:
+            fence, start = mark.group(1), offset
+        elif mark and fence is not None and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) \
+                and line.strip().strip(fence[0]) == "":
+            spans.append((start, offset + len(line)))
+            fence = None
+        offset += len(line)
+    if fence is not None:
+        spans.append((start, len(text)))
+    return spans
+
+
 def cut_at_boundary(text: str) -> tuple[str, int | None]:
-    """The text above the publish boundary, and how many lines below the boundary line were
-    left out. Without a boundary the text is returned whole, with None."""
-    lines = text.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if BOUNDARY.fullmatch(line.rstrip("\r\n")):
-            return "".join(lines[:index]), len(lines) - index - 1
+    """The text above the publish boundary, and how many lines the boundary left out (the lines of the
+    comment itself and everything after it). The boundary is the first HTML comment outside a code
+    fence that holds the words PUBLISH BOUNDARY, in capitals, on one line or over several; everything
+    from the start of that comment is left out. Without the words anywhere the text is returned whole,
+    with None.
+
+    Fail closed, with Refused: the words in any spelling and no comment the door reads as the boundary
+    (lower case, PUBLISH-BOUNDARY, inside a code fence, or in a comment that is never closed); or a
+    comment that is opened and, before it is closed, another one opens, with the words in it, so that
+    the door cannot tell where the boundary starts."""
+    fenced = fenced_spans(text)
+    line_of = lambda offset: text.count("\n", 0, offset) + 1
+    at, unclosed = 0, None
+    while (start := text.find("<!--", at)) != -1:
+        if any(a <= start < b for a, b in fenced):
+            at = start + 4
+            continue
+        end = text.find("-->", start + 4)
+        if end == -1:
+            unclosed = start
+            break
+        inside = text[start + 4:end]
+        if BOUNDARY_WORDS in inside:
+            if "<!--" in inside:
+                raise Refused([f"the comment that opens on line {line_of(start)} is not closed before another one opens "
+                               f"(line {line_of(start + 4 + inside.index('<!--'))}), and the words {BOUNDARY_WORDS} are in it. "
+                               "The door cannot tell where the boundary starts. Close the first comment, or take it out. "
+                               "Nothing was published, because the lines below might be private"])
+            return text[:start], len(text[start:].splitlines())
+        at = end + 3
+    loose = LOOSE_BOUNDARY.search(text)
+    if loose:
+        raise Refused([f"the words {BOUNDARY_WORDS} (as {loose.group(0)!r}) are on line {line_of(loose.start())}, but not in an HTML comment "
+                       f"that the door reads as the boundary. It reads a comment outside a code fence, closed, that holds the words "
+                       f"{BOUNDARY_WORDS} in capitals, on one line or over several. Everything from the start of that comment is left out."
+                       + (f" A comment that opens on line {line_of(unclosed)} is never closed." if unclosed is not None else "")
+                       + " Nothing was published, because the lines below might be private"])
     return text, None
 
 
