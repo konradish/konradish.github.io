@@ -795,6 +795,18 @@ def poem_wrapper_becomes_the_poem_class(make) -> None:
     same(s.log_has("PUBLISHED"), ['PUBLISHED with-a-poem.md -> https://site.test/blog/with-a-poem (mapped: 1 poem wrapper to class="poem")'], "log")
 
 
+def a_table_with_an_aligned_column_is_published(make) -> None:
+    """The old publisher took any Markdown table; the build refused the alignment the table extension writes as an
+    inline style. It is a class now, and the essay goes out."""
+    s = make()
+    for name, rule in {"aligned-right": "|---|---:|", "aligned-centre": "|:---:|---|", "aligned-left": "|:---|---|"}.items():
+        s.drop(f"{name}.md", f"| one | two |\n{rule}\n| a | b |\n", title=name.replace("-", " ").title())
+    same(s.run(), 0, f"exit code ({s.logged})")
+    for name in ("aligned-right", "aligned-centre", "aligned-left"):
+        record = s.on_master(f"content/posts/{name}.md")
+        assert "| one | two |" in record, name
+
+
 def inline_style_and_script_are_rejected(make) -> None:
     """Any other inline style, any script, and a file from another host are the drop's fault: rejected with the build's message."""
     s = make()
@@ -1647,6 +1659,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     gate_failure_with_the_essay_is_a_reject,
     the_real_gate_runs_on_both_trees,
     poem_wrapper_becomes_the_poem_class,
+    a_table_with_an_aligned_column_is_published,
     inline_style_and_script_are_rejected,
     images_go_with_the_essay_and_only_images,
     what_git_ignores_is_still_committed,

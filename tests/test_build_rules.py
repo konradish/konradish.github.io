@@ -286,6 +286,34 @@ def test_a_post_with_a_list_of_other_posts_of_its_own_stops_the_build(content):
     assert "blog/a-post.html has 2 lists of other posts" in message and 'must not hold a <nav class="after">' in message
 
 
+ALIGNED = """| left | middle | right |
+|:---|:---:|---:|
+| a | b | c |
+"""
+
+
+def test_a_table_with_aligned_columns_builds_and_keeps_its_alignment_as_classes(content):
+    """Python-Markdown writes a column's alignment as an inline style, which the content policy blocks. The build
+    writes it as a class instead, and the stylesheet has the rules."""
+    post(content, "a-post.md", GOOD, ALIGNED)
+    post(content, "an-essay.md", ESSAY, "| x | y |\n|---|---:|\n| a | b |\n")
+    out = run(content)
+    html = (out / "blog" / "a-post.html").read_text()
+    assert "style=" not in html and "align=" not in html
+    cells = [(cell.name, cell.get("class")) for cell in page(out, "a-post").find_all(["th", "td"])]
+    assert cells == [(tag, [f"align-{side}"]) for tag in ("th", "td") for side in ("left", "center", "right")]
+    assert [c.get("class") for c in page(out, "an-essay").find_all("td")] == [None, ["align-right"]]
+    css = (ROOT / "static" / "site.css").read_text()
+    for alignment in ("left", "center", "right"):
+        assert f".prose .align-{alignment}{{text-align:{alignment}}}" in css, alignment
+
+
+def test_an_inline_style_on_a_cell_still_stops_the_build(content):
+    """The style check is not loosened: only what the table extension writes is rewritten."""
+    post(content, "a-post.md", GOOD, '<table><tr><td style="text-align: right">a</td></tr></table>')
+    assert "inline style attribute on <td>" in stops(content)
+
+
 def test_a_level_1_heading_in_a_body_becomes_level_2_and_one_that_repeats_the_title_is_left_out(content):
     """The template prints the title as the one h1 of the page."""
     body = "# It's \"A Post\" -- again\n\nFirst words.\n\n# A later part\n\nMore.\n\n<h1 class=\"x\">Typed as HTML</h1>\n"

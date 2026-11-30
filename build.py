@@ -52,6 +52,7 @@ HOME_LINKS = {"github", "linkedin", "email", "resume"}
 WORK_FIELDS = {"name", "url", "text", "notes", "figures"}
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,80}")
 MARKDOWN_EXTENSIONS = ["fenced_code", "tables", "toc", "smarty"]  # the set the old publish.py used
+ALIGNED_CELL = re.compile(r'<(th|td) align="(left|right|center)">')
 NEWEST_ON_HOME = 3
 MORE_BY_BRIDGE_2 = 3
 SHARE_SIZE = (1200, 630)  # the picture a link to a post shows when it is shared
@@ -118,7 +119,11 @@ def typeset(text: str) -> str:
 
 def render_markdown(body: str, title: str | None = None) -> str:
     """A body as HTML. With a title, the body is a post's: see one_h1."""
-    rendered = markdown.Markdown(extensions=MARKDOWN_EXTENSIONS).convert(body)
+    # Python-Markdown writes a column's alignment as style="text-align: right;", and the content policy
+    # blocks every inline style. Its own switch writes align="right" instead, and that becomes a class
+    # the stylesheet has a rule for. Nothing else about a style is let through.
+    converter = markdown.Markdown(extensions=MARKDOWN_EXTENSIONS, extension_configs={"tables": {"use_align_attribute": True}})
+    rendered = ALIGNED_CELL.sub(r'<\1 class="align-\2">', converter.convert(body))
     return rendered if title is None else one_h1(rendered, title)
 
 

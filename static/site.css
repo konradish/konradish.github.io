@@ -131,6 +131,9 @@ a:hover{text-decoration-thickness:.12em}
    Pane: two columns. Wide: his line moves out into the left margin. */
 .prose table{width:100%;border-collapse:collapse;font-size:.889rem;line-height:1.5;margin-top:1.3em}
 .prose th,.prose td{text-align:left;vertical-align:baseline;padding:.45em 1.2rem .45em 0;font-weight:var(--w)}
+.prose .align-left{text-align:left}
+.prose .align-center{text-align:center}
+.prose .align-right{text-align:right}
 .prose tr>:last-child{padding-right:0}
 .prose th{color:var(--soft)}
 /* a table wider than the page scrolls inside its own box; code in a cell may wrap */
