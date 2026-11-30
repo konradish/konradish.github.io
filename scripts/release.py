@@ -340,13 +340,14 @@ def wait_until_live(url: str, needles: list[str], *, limit: float = LIVE_WAIT, e
         sleep(every)
 
 
-def run_gate(tree: Path) -> list[str]:
-    """The standing gate on a tree. Empty when it passes, else what failed."""
+def run_gate(tree: Path, only: list[str] | None = None) -> list[str]:
+    """The standing gate on a tree. Empty when it passes, else what failed. `only` adds pytest
+    arguments, for a check of a door that wants one rule of the gate and not all of it."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["COLUMNS"] = "400"   # pytest cuts each line of its summary to the terminal's width, and the reason is at the end
     try:
-        r = subprocess.run([sys.executable, *GATE], cwd=tree, capture_output=True, text=True, timeout=900, env=env)
+        r = subprocess.run([sys.executable, *GATE, *(only or [])], cwd=tree, capture_output=True, text=True, timeout=900, env=env)
     except subprocess.TimeoutExpired:
         return ["the gate did not finish in 15 minutes"]
     if r.returncode == 0:

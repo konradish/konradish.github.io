@@ -417,44 +417,66 @@ def fonts_fetched(page: BeautifulSoup) -> set[str]:
     return used
 
 
-def pictures_weight(site, address: str) -> int:
-    """Bytes of the picture files a page shows."""
+def picture_files(site, address: str) -> set[str]:
+    """The picture files of a post: those its page shows, and every file in its own folder under
+    blog/<slug>/ (a stray picture there is in the repository and on the host, shown or not)."""
     files = set()
     for img in site.pages[address].find_all("img"):
         where = internal(address, img["src"])
         assert where is not None, f"{address}: a picture from another site"
         files.add(answer(site.dist, where)[1])
-    return sum((site.dist / file).stat().st_size for file in files)
+    folder = site.dist / address[1:]
+    if address.startswith("/blog/") and folder.is_dir():
+        files |= {path.relative_to(site.dist).as_posix() for path in folder.rglob("*") if path.is_file()}
+    return {name for name in files if name}
 
 
-def page_weight(site, address: str) -> int:
-    """What a first visit downloads to show the page: its HTML, the stylesheet, the fonts it sets
-    text in, and its pictures."""
-    fonts = fonts_fetched(site.pages[address])
+def pictures_weight(site, address: str) -> int:
+    """Bytes of a post's picture files."""
+    return sum((site.dist / file).stat().st_size for file in picture_files(site, address))
+
+
+def markup_weight(site, address: str) -> int:
+    """What a first visit downloads to show the page, pictures apart: its HTML, the stylesheet, and the
+    font files it sets text in."""
     return (
         site.files[address].stat().st_size
         + (site.dist / "site.css").stat().st_size
-        + sum((site.dist / font).stat().st_size for font in fonts)
-        + pictures_weight(site, address)
+        + sum((site.dist / font).stat().st_size for font in fonts_fetched(site.pages[address]))
     )
+
+
+# The limits exist to catch template bloat, a font or a stylesheet that grew, and stray large files. They
+# are not a limit on how long an essay is: Bridge-2's pages set text in the sans faces, so 160 KB of
+# every essay page is its own stylesheet and fonts, and the longest essay so far is about 3,000 words.
+HOME_LIMIT = 150_000                              # the home page, its pictures (it has none) included
+PAGE_LIMITS = {"konrad": 200_000, "bridge-2": 300_000}   # a post's HTML, stylesheet and fonts
+PICTURES_LIMIT = 1_000_000                        # the picture files of one post
 
 
 def test_home_page_weighs_under_150_kb(site):
     assert fonts_fetched(site.pages["/"]) == {SERIF, SANS}
-    assert page_weight(site, "/") < 150_000
+    weight = markup_weight(site, "/") + pictures_weight(site, "/")
+    assert weight < HOME_LIMIT, f"the home page, the stylesheet, the fonts and the pictures weigh {weight:,} bytes; the limit is {HOME_LIMIT:,}"
 
 
-# One post is over, and only because of its picture: static/blog/rutter-pattern/hero.png is the
-# file the old site served, 981,755 bytes (a JPEG under a .png name). It is named here so that it
-# stays the only one. When the picture is made smaller this set must be emptied, or the test fails.
-OVER_200_KB = {"rutter-pattern"}
+def test_every_post_page_weighs_under_its_limit(site):
+    over = []
+    for slug, front in sorted(site.records.items()):
+        weight, limit = markup_weight(site, f"/blog/{slug}"), PAGE_LIMITS[front["author"]]
+        if weight >= limit:
+            over.append(f"{slug}: the page, the stylesheet and the fonts it loads weigh {weight:,} bytes; "
+                        f"the limit for a post by {front['author']} is {limit:,}")
+    assert not over, "; ".join(over)
 
 
-def test_every_post_weighs_under_200_kb(site):
-    weights = {slug: page_weight(site, f"/blog/{slug}") for slug in site.records}
-    assert {slug for slug, weight in weights.items() if weight >= 200_000} == OVER_200_KB
-    for slug in OVER_200_KB:
-        assert weights[slug] - pictures_weight(site, f"/blog/{slug}") < 200_000, slug
+def test_every_posts_pictures_weigh_under_1_mb(site):
+    over = []
+    for slug in sorted(site.records):
+        weight = pictures_weight(site, f"/blog/{slug}")
+        if weight >= PICTURES_LIMIT:
+            over.append(f"{slug}: its pictures weigh {weight:,} bytes; the limit is {PICTURES_LIMIT:,} for each post")
+    assert not over, "; ".join(over)
 
 
 def test_each_voice_fetches_only_its_own_faces(site):

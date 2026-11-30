@@ -883,6 +883,57 @@ def images_go_with_the_essay_and_only_images(make) -> None:
     same(s.commits(), 2, "commits on master")
 
 
+def png_of(size: int) -> bytes:
+    """A picture file of about this many bytes: the real small picture, then filler. The site does not decode it."""
+    base = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    return base + bytes(random.getrandbits(8) for _ in range(max(0, size - len(base))))
+
+
+def weight_gate(tree: Path) -> list[str]:
+    """The weight rules of the real gate, and nothing else of it, on a tree."""
+    return rel.run_gate(tree, only=["tests/test_site.py", "-k", "weigh"])
+
+
+def an_ordinary_essay_is_not_stopped_by_its_weight(make) -> None:
+    """The limits catch bloat and stray files, not essays: an essay with italics and a 40 KB picture, a text-only
+    essay of 44 KB of Markdown, and one of 3,000 words all go out."""
+    s = make(gate=weight_gate)
+    (s.inbox / "with-a-picture").mkdir()
+    (s.inbox / "with-a-picture" / "chart.png").write_bytes(png_of(40_000))
+    s.drop("with-a-picture.md", "Some *italic words* and a chart.\n\n![chart](/blog/with-a-picture/chart.png)\n", title="With A Picture",
+           front="hero: chart.png\n")
+    paragraph = "A paragraph of plain words about checks and what they could have caught, set in *italic* where it matters. " * 6
+    s.drop("a-long-text.md", ("\n\n".join([paragraph] * 70)) + "\n", title="A Long Text")
+    words = " ".join(["word"] * 3000)
+    s.drop("three-thousand-words.md", words + "\n", title="Three Thousand Words")
+    same(s.run(), 0, f"exit code ({[line for line in s.logged if line.startswith('   -')]})")
+    assert len(s.on_master("content/posts/a-long-text.md")) > 44_000
+
+
+def a_page_or_its_pictures_over_the_limit_is_refused_and_the_reason_has_the_numbers(make) -> None:
+    """Over a limit, the reason says what was measured and what the limit is."""
+    s = make(gate=weight_gate)
+    paragraph = "A paragraph of plain words about checks and what they could have caught, set in *italic* where it matters. " * 6
+    s.drop("too-much-text.md", ("\n\n".join([paragraph] * 260)) + "\n", title="Too Much Text")
+    (s.inbox / "too-many-pictures").mkdir()
+    (s.inbox / "too-many-pictures" / "big.png").write_bytes(png_of(1_100_000))
+    s.drop("too-many-pictures.md", "Words.\n", title="Too Many Pictures")
+    (s.inbox / "several-pictures").mkdir()
+    for number in range(5):
+        (s.inbox / "several-pictures" / f"part-{number}.png").write_bytes(png_of(250_000))
+    s.drop("several-pictures.md", "Words, and the pictures are not shown in the page.\n", title="Several Pictures")
+    same(s.run(), 1, "exit code")
+    text = s.reasons("too-much-text.md")
+    match = re.search(r"too-much-text: the page, the stylesheet and the fonts it loads weigh ([\d,]+) bytes; the limit for a post by bridge-2 is 300,000", text)
+    assert match and int(match.group(1).replace(",", "")) >= 300_000, text
+    assert "gate: FAILED tests/test_site.py::test_every_post_page_weighs_under_its_limit - AssertionError: too-much-text:" in text, text
+    for name in ("too-many-pictures", "several-pictures"):
+        reason = s.reasons(f"{name}.md")
+        found = re.search(rf"{name}: its pictures weigh ([\d,]+) bytes; the limit is 1,000,000 for each post", reason)
+        assert found and int(found.group(1).replace(",", "")) >= 1_000_000, reason
+    same(s.commits(), 1, "commits on master")
+
+
 def what_git_ignores_is_still_committed(make) -> None:
     """The commit holds every file that was built and checked, also where .gitignore names it: a picture in
     a subfolder called out, and the image folder of an essay whose slug is build. Master stays whole."""
@@ -1685,6 +1736,8 @@ BRIDGE_2_CHECKS: list[Callable] = [
     the_real_gate_runs_on_both_trees,
     poem_wrapper_becomes_the_poem_class,
     a_table_with_an_aligned_column_is_published,
+    an_ordinary_essay_is_not_stopped_by_its_weight,
+    a_page_or_its_pictures_over_the_limit_is_refused_and_the_reason_has_the_numbers,
     inline_style_and_script_are_rejected,
     only_the_template_writes_scripts_and_a_post_has_no_form,
     images_go_with_the_essay_and_only_images,
