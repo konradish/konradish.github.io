@@ -309,6 +309,38 @@ def test_a_hero_image_must_be_in_static(content):
     assert str(path) in message and "static/blog/a-post/hero.png" in message
 
 
+@pytest.mark.parametrize("hero", ["../../favicon.svg", "../../resume.pdf", "/etc/hostname", "/etc/no-such-file-here", "sub/hero.png",
+                                  ".hidden.png", "a b.png", "..", "hero.png\n"])
+def test_a_hero_is_a_file_name_and_never_a_path(content, hero):
+    """`hero: ../../favicon.svg` was built as a picture address on the site. A path that exists and one that does
+    not now give the same answer, so the build does not say which files the host has."""
+    path = post(content, "a-post.md", {**GOOD, "hero": hero})
+    message = stops(content)
+    assert str(path) in message and "hero must be the name of a picture in the post's folder" in message
+
+
+def test_a_hero_in_the_posts_own_folder_builds(content):
+    static = content.parent / "static"
+    shutil.copytree(ROOT / "static", static)
+    (static / "blog" / "a-post").mkdir(parents=True)
+    shutil.copy(ROOT / "static/assets/favicon/favicon-32.png", static / "blog" / "a-post" / "hero_1.v2.png")
+    post(content, "a-post.md", {**GOOD, "hero": "hero_1.v2.png"})
+    out = content.parent / "out"
+    build.build(content=content, out=out, static=static)
+    assert page(out, "a-post").find("img", class_="hero-image")["src"] == "/blog/a-post/hero_1.v2.png"
+
+
+def test_a_page_of_unclosed_h1_elements_does_not_take_longer_than_a_run():
+    """The h1 rewrite read to the end of the page for each opening tag it never found a closing one for: twenty
+    thousand of them took minutes. An h1 does not run over the start of the next one."""
+    import time
+    began = time.monotonic()
+    out = build.one_h1("<h1>" * 20_000 + "<h1>a</h1>", "Another title")
+    assert time.monotonic() - began < 2, "a page of unclosed h1 elements is slow"
+    assert out.endswith("<h2>a</h2>") and out.count("<h1>") == 20_000
+    assert build.one_h1("<h1>A Post</h1>\n<p>x</p><h1 id=\"b\">Part</h1>\n", "A Post") == "<p>x</p><h2 id=\"b\">Part</h2>\n"
+
+
 def test_a_markdown_body_is_rendered(content):
     post(content, "a-post.md", GOOD, "## A heading\n\nSome *emphasis* and a \"quote\".")
     prose = page(run(content), "a-post").find(class_="prose")

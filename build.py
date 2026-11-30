@@ -53,6 +53,8 @@ HOME_FIELDS = {"name", "role", "description", "bio", "links", "work", "earlier"}
 HOME_LINKS = {"github", "linkedin", "email", "resume"}
 WORK_FIELDS = {"name", "url", "text", "notes", "figures"}
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{2,80}")
+# The hero is the name of a file in the post's own folder, never a path: static/blog/<slug>/<hero>.
+HERO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}")
 MARKDOWN_EXTENSIONS = ["fenced_code", "tables", "toc", "smarty"]  # the set the old publish.py used
 ALIGNED_CELL = re.compile(r'<(th|td) align="(left|right|center)">')
 NEWEST_ON_HOME = 3
@@ -146,7 +148,9 @@ def one_h1(body: str, title: str) -> str:
             return ""
         return f"<h2{match['attrs'] or ''}>{match['text']}</h2>{match['gap']}"
 
-    return re.sub(r"<h1(?P<attrs>\s[^>]*)?>(?P<text>.*?)</h1>(?P<gap>\n?)", swap, body, flags=re.S)
+    # The text of an h1 does not run over the start of another one. An h1 that is never closed then fails at once,
+    # where a bare `.*?` read to the end of the page for each of them (a page of them took longer than a run).
+    return re.sub(r"<h1(?P<attrs>\s[^>]*)?>(?P<text>(?:(?!<h1[\s>]).)*?)</h1>(?P<gap>\n?)", swap, body, flags=re.S)
 
 
 @dataclass
@@ -210,6 +214,9 @@ def load_post(path: Path, static: Path) -> Post:
     hero = front.get("hero")
     if hero is not None:
         text_field(path, "hero", hero)
+        if not HERO_NAME.fullmatch(hero):
+            raise BuildError(f"{path}: hero must be the name of a picture in the post's folder (letters, digits, dot, hyphen, "
+                             f"underscore), not {hero!r}")
         if not (static / "blog" / slug / hero).is_file():
             raise BuildError(f"{path}: hero image not found at static/blog/{slug}/{hero}")
     html = render_markdown(body, text_field(path, "title", front["title"]))
