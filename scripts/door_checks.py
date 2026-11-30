@@ -476,6 +476,40 @@ def deny_term_only_in_the_title_is_caught_in_the_lists(make) -> None:
     same(s.commits(), 1, "commits on master")
 
 
+def terms_and_data_are_found_as_a_reader_sees_them(make) -> None:
+    """A term or a piece of personal data that a reader sees plainly is caught however it is written: with an
+    entity, a soft hyphen, a zero-width space, emphasis, an empty tag, a link, full-width letters, or a hyphen
+    beside it, in the body, the title, the excerpt, alt text, a link title or an attribute."""
+    zw, shy = "\u200b", "\u00ad"
+    s = make()
+    refused = {
+        "emphasis": "Planted*name* is here.", "entity": "Planted&#110;ame is here.", "soft-hyphen": f"Planted{shy}name is here.",
+        "zero-width": f"Planted{zw}name is here.", "zero-width-in-code": f"```\nPlanted{zw}name\n```\n",
+        "empty-tag": "Planted<span></span>name is here.", "two-words-in-markup": "Planted <b>Twoword</b> is here.",
+        "link-between-words": "[Planted](https://example.com) Twoword is here.",
+        "full-width": "".join(chr(ord(c) + 0xFEE0) for c in "Plantedname") + " is here.",
+        "hyphen-after": "A Plantedname-like thing.", "hyphen-before": "A non-Plantedname thing.", "underscore": "A Plantedname_ thing.",
+        "alt-text": "![Planted&#110;ame on a chart](/blog/alt-text/x.png)", "link-title": '[a page](https://example.com "Planted&#110;ame")',
+        "attribute": '<p title="Planted&#110;ame">Words.</p>',
+        "phone": "Call &#52;69-555-0100 today.", "email": "Write to hidden&#64;example.org today.",
+        "path": "Look in /home/someone/notes/ today.", "lan-host": f"Open planted-host.{zw}lan today.",
+    }
+    for key, body in refused.items():
+        s.drop(f"v-{key}.md", body)
+    s.drop("v-title.md", title=f"About Planted{zw}name")
+    s.drop("v-excerpt.md", excerpt=f"It concerns Planted{shy}name.")
+    s.drop("v-title-hyphen.md", title="The Plantedname-question")
+    s.drop("v-excerpt-hyphen.md", excerpt="A Plantedname-shaped thing")
+    s.drop("v-clean.md", "A clean paragraph about checks.\n")
+    s.drop("v-longer-word.md", "Plantednamesake is another word, as is unplantedname.\n")
+    same(s.run(), 1, "exit code")
+    passed = sorted(name for name in [f"v-{key}" for key in refused] + ["v-title", "v-excerpt", "v-title-hyphen", "v-excerpt-hyphen"]
+                    if s.on_master(f"content/posts/{name}.md") is not None)
+    same(passed, [], "drops that were published although a reader sees a term or personal data in them")
+    for name in ("v-clean", "v-longer-word"):
+        assert s.on_master(f"content/posts/{name}.md") is not None, f"{name} was refused: {s.reasons(name + '.md')}"
+
+
 def deny_term_in_an_old_page_does_not_block(make) -> None:
     """A deny term already on the site, in a page the drop does not touch, does not block the drop."""
     s = make()
@@ -1468,6 +1502,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     wiki_link_is_rejected,
     source_scan_catches_what_it_caught_before,
     deny_term_across_a_line_break_is_caught,
+    terms_and_data_are_found_as_a_reader_sees_them,
     deny_term_only_in_the_title_is_caught_in_the_lists,
     deny_term_in_an_old_page_does_not_block,
     a_page_outside_its_own_is_refused,

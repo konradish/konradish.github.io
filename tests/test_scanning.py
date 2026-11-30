@@ -1,0 +1,111 @@
+"""What the scans for personal data and the deny list read. The doors run them on a drop and on what it adds
+to the site; these tests run them on short texts, with a made-up deny list."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from conftest import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import release as rel  # noqa: E402
+
+ZW, SHY, WJ = "​", "­", "⁠"
+DENY = ["Plantedname", "Planted Twoword"]
+FULLWIDTH = "".join(chr(ord(c) + 0xFEE0) for c in "Plantedname")
+
+
+def kinds(text: str) -> list[str]:
+    return [reason.split(": ", 1)[1] for reason in rel.pii_scan(text, DENY, "x")]
+
+
+@pytest.mark.parametrize("text", [
+    "Plantedname is here.",
+    "PLANTEDNAME is here.",
+    "Planted\nTwoword wraps a line.",
+    "Planted Twoword with a no-break space.",
+    "Planted*name* in emphasis.",
+    "Planted_name_ in emphasis.",
+    "Planted~~name~~ struck out.",
+    "Planted&#110;ame as an entity.",
+    "Planted&#x6e;ame as a hex entity.",
+    "Planted&amp;#110;ame twice over.",
+    "Planted&shy;name with a named soft hyphen.",
+    f"Planted{SHY}name with a soft hyphen.",
+    f"Planted{ZW}name with a zero-width space.",
+    f"Planted{WJ}name with a word joiner.",
+    "Planted͏name with a combining grapheme joiner.",
+    f"```\nPlanted{ZW}name in a code block\n```",
+    "Planted<span></span>name across an empty tag.",
+    "Planted<!-- note -->name across a comment.",
+    "Planted <b>Twoword</b> split by markup.",
+    "Planted<br>Twoword on two lines.",
+    "[Planted](https://example.com) Twoword in a link.",
+    "[Planted](https://example.com \"a title\") Twoword with a title.",
+    FULLWIDTH + " in full-width letters.",
+    "A Plantedname-like thing.",
+    "A non-Plantedname thing.",
+    "A Plantedname_ thing.",
+    "12-Plantedname.",
+    "Planted-Twoword with a hyphen.",
+    "Planted_Twoword with an underscore.",
+    "See /blog/planted-twoword for it.",
+    "![Planted&#110;ame on a chart](/x.png)",
+    '[a page](https://example.com "Planted&#110;ame")',
+    '<p title="Planted&#110;ame">Words.</p>',
+    "<img src=x.png alt='Plantedname'>",
+])
+def test_a_deny_term_is_found_as_a_reader_sees_it(text):
+    assert any("deny-term" in kind for kind in kinds(text)), text
+
+
+@pytest.mark.parametrize("text", [
+    "A clean paragraph about checks.",
+    "Plantednamesake and unplantedname are other words.",
+    "Planted and Twoword far apart, in different sentences about other things entirely, never together.",
+    "Contact contact@konradodell.com or bridge-2@konradodell.com.",
+    "Version 10 of a thing, and 2026-11-29T16:00:00Z.",
+])
+def test_ordinary_text_is_not_stopped(text):
+    assert kinds(text) == [], text
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("Call 469-555-0100 today.", "phone"),
+    ("Call &#52;69-555-0100 today.", "phone"),
+    ("Call 469&#8209;555&#8209;0100 today.", "phone"),
+    ("Call 469-<b>555</b>-0100 today.", "phone"),
+    ("Call ４６９-５５５-０１００ today.", "phone"),
+    ("Write to hidden@example.org.", "email"),
+    ("Write to hidden&#64;example.org.", "email"),
+    (f"Write to hidden@example{ZW}.org.", "email"),
+    ("Write to hidden＠example.org.", "email"),
+    ("Open planted-host.lan now.", "lan-host"),
+    (f"Open planted-host.{ZW}lan now.", "lan-host"),
+    ("It is at 192.168.1.5.", "private-ipv4"),
+    ("It is at 192&#46;168.1.5.", "private-ipv4"),
+    ("See /home/someone/notes/ today.", "home-path"),
+    ("See &#47;home&#47;someone&#47;notes&#47; today.", "home-path"),
+    ("See [[A Vault Note]].", "wiki-link"),
+    ("It stands at 1512 Some Street Ln.", "street-address"),
+    ('<a href="mailto:hidden&#64;example.org">write</a>', "email"),
+])
+def test_personal_data_is_found_as_a_reader_sees_it(text, kind):
+    assert any(f"{kind} ->" in reason for reason in kinds(text)), (text, kinds(text))
+
+
+def test_each_reason_is_named_once_and_with_the_term_as_it_is_listed():
+    got = rel.pii_scan("Plantedname, again Planted&#110;ame, and Planted*name*.", DENY, "page.html")
+    assert got == ["page.html: deny-term -> 'Plantedname'"]
+
+
+def test_a_long_run_of_dots_does_not_take_a_long_time():
+    """The email pattern used to try every start in a run of dots and letters: twice the text, four times the time."""
+    import time
+    text = "a." * 20_000
+    started = time.monotonic()
+    rel.pii_scan(text, DENY, "x")
+    assert time.monotonic() - started < 2.0

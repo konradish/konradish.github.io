@@ -37,6 +37,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -64,7 +65,7 @@ ALLOWED_EMAILS = {"contact@konradodell.com", "me@konradodell.com", "bridge-2@kon
 PII_PATTERNS = {
     "phone": re.compile(r"(?<!\d)\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?!\d)"),
     "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
-    "email": re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    "email": re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+\b"),
     "private-ipv4": re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}(?:\.\d{1,3}){1,2}\b"),
     "tailscale-ipv4": re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
     "lan-host": re.compile(r"\b[\w-]+\.(?:lan|local|localhost)\b", re.I),
@@ -152,18 +153,105 @@ def load_deny_terms(path: Path) -> list[str]:
     return [t for t in terms if t and not t.startswith("#")]
 
 
+# ---------------------------------------------------------------- what a scan reads
+
+# A reader sees a page, not the bytes that make it. A term written with an entity, a soft hyphen, a
+# zero-width space, full-width letters, emphasis or an empty tag in the middle is on the page all the
+# same. So every text is scanned as written and again as a reader sees it, in more than one reading.
+COMMENT = re.compile(r"<!--(.*?)-->", re.S)
+TAG = re.compile(r"</?[A-Za-z][^<>]*>|<![^<>]*>|<\?[^<>]*>")
+ATTRIBUTE = re.compile(r"""[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
+MARKDOWN_LINK = re.compile(r"""!?\[([^\]\n]*)\]\(\s*([^)\s]*)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)""")
+EMPHASIS = re.compile(r"[*_~`\\]")
+SEPARATORS = re.compile(r"[-_./\\:]+")
+# Invisible characters that are not format characters (category Cf is removed whole): fillers and
+# the combining grapheme joiner. Variation selectors change how a letter is drawn, not what it is.
+INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
+# The dashes and minus signs that compatibility folding leaves as they are, read as a hyphen.
+DASHES = {ord(ch): "-" for ch in "\u058a\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212\ufe58\ufe63"}
+
+
+def unescaped(text: str) -> str:
+    """HTML entities read, until none is left (&amp;shy; is one more layer of the same thing)."""
+    for _ in range(4):
+        again = html.unescape(text)
+        if again == text:
+            break
+        text = again
+    return text
+
+
+def tidy(text: str) -> str:
+    """Entities read, compatibility forms folded (full-width letters, ligatures, odd spaces), and every
+    character that takes no room taken out, so that the letters a reader sees are next to each other."""
+    folded = unicodedata.normalize("NFKC", unescaped(text)).translate(DASHES)
+    return "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) != "Cf")
+
+
+def readings(text: str) -> list[str]:
+    """The text as written, and as a reader sees it: markup out, joined with nothing (so a word split by
+    a tag is whole) and again joined with a space (so two words kept apart by a tag stay two), and the
+    strings the markup carries, each on its own: attribute values, link addresses and titles, comments."""
+    carried: list[str] = list(COMMENT.findall(text))
+    for tag in TAG.findall(text):
+        carried += [next(part for part in match.groups() if part is not None) for match in ATTRIBUTE.finditer(tag)]
+
+    def link(match: re.Match) -> str:
+        carried.extend(part for part in match.groups()[1:] if part)
+        return match.group(1)
+
+    out = [text]
+    for gap in ("", " "):
+        seen = MARKDOWN_LINK.sub(link, TAG.sub(gap, COMMENT.sub(gap, text)))
+        out.append(tidy(seen))
+    out += [tidy(piece) for piece in carried]
+    return list(dict.fromkeys(piece for piece in out if piece.strip()))
+
+
+def deny_forms(texts: list[str]) -> list[str]:
+    """Each reading again for the deny list: emphasis marks out or read as spaces, then the same with
+    hyphens, dots, slashes and underscores read as spaces too (a name in a file name, an address, or
+    Quillon-Street), then folded to one case with each run of space as one."""
+    out: set[str] = set()
+    for text in texts:
+        for base in (text, EMPHASIS.sub("", text), EMPHASIS.sub(" ", text)):
+            for form in (base, SEPARATORS.sub(" ", base)):
+                out.add(" ".join(form.casefold().split()))
+    return sorted(out)
+
+
+def has_term(text: str, term: str) -> bool:
+    """The term as a whole word. A hyphen or an underscore beside it does not make it another word:
+    zebrafish-like and non_zebrafish are the name too."""
+    start = text.find(term)
+    while start != -1:
+        end = start + len(term)
+        before_ok = start == 0 or not text[start - 1].isalnum()
+        after_ok = end == len(text) or not text[end].isalnum()
+        if before_ok and after_ok:
+            return True
+        start = text.find(term, start + 1)
+    return False
+
+
 def pii_scan(text: str, deny_terms: list[str], label: str) -> list[str]:
+    """Why a text may not be published: personal-data patterns and the deny list, each looked for in the
+    text as written and as a reader sees it. A reason names the label, the kind and what matched."""
     reasons: list[str] = []
-    for name, rx in PII_PATTERNS.items():
-        for m in rx.finditer(text):
-            hit = m.group(0)
-            if name == "email" and hit.lower() in ALLOWED_EMAILS:
-                continue
-            reasons.append(f"{label}: {name} -> {hit!r}")
-    # A name of two words can sit either side of a line break; read every run of space as one.
-    flat = " ".join(text.split())
+    seen_texts = readings(text)
+    for form in seen_texts:
+        for name, rx in PII_PATTERNS.items():
+            for m in rx.finditer(form):
+                hit = m.group(0)
+                if name == "email" and hit.lower() in ALLOWED_EMAILS:
+                    continue
+                reason = f"{label}: {name} -> {hit!r}"
+                if reason not in reasons:
+                    reasons.append(reason)
+    forms = deny_forms(seen_texts)
     for term in deny_terms:
-        if re.search(rf"(?<![\w-]){re.escape(' '.join(term.split()))}(?![\w-])", flat, re.I):
+        wanted = " ".join(tidy(term).casefold().split())
+        if wanted and any(has_term(form, wanted) for form in forms):
             reasons.append(f"{label}: deny-term -> {term!r}")
     return reasons
 
