@@ -428,6 +428,7 @@ def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str]
         raise Refused(reasons)
 
     body, poems = rel.map_poem(body)
+    rel.render_within(body, fm["title"])
     mapped = [f'{poems} poem wrapper{"" if poems == 1 else "s"} to class="poem"'] if poems else []
     return Source(name=label(name), slug=slug, title=fm["title"], excerpt=fm["excerpt"], tags=fm["tags"], date=fm["date"],
                   hero=fm.get("hero"), body=body, images=hold / slug if has_images else None, mapped=mapped)

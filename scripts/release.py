@@ -32,12 +32,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -725,6 +727,43 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
         if odd:
             raise ValueError(f"frontmatter '{k}' holds a character a record cannot keep (U+{ord(odd.group(0)):04X}); use plain text")
     return fm, text[m.end():]
+
+
+# How long a drop may take to be turned into a page. An essay takes a tenth of a second. Python-Markdown is slow on long runs of
+# unfinished links and tags (a hundred kilobytes of "[x](" took three minutes), and an essay that was slow went onto master and
+# slowed every build after it, the host's build and every later door run included. The drop's size limit bounds the time but
+# does not make it short; this does.
+RENDER_SECONDS = 5
+
+
+class _TooSlow(BaseException):
+    """Raised by the timer, and not an Exception, so that nothing in the Markdown library catches it."""
+
+
+def render_within(body: str, title: str, seconds: float | None = None) -> None:
+    """Turn a body into a page the way the build does, and refuse it if that takes longer than the limit. A timer that runs out
+    stops pure Python, which is all the library is. Where signals are not usable (a thread that is not the main one) the body
+    is rendered without a limit."""
+    seconds = RENDER_SECONDS if seconds is None else seconds
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        return
+
+    def run_out(signum, frame):
+        raise _TooSlow
+
+    before = signal.signal(signal.SIGALRM, run_out)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        build.render_markdown(body, title)
+    except _TooSlow:
+        raise Refused([f"the essay takes more than {seconds:g} seconds to turn into a page; an ordinary one takes a tenth of a second. "
+                       "Long runs of unfinished links or tags make the Markdown library slow, and a page that is slow stays slow "
+                       "in every build after it. Close them, or take them out"]) from None
+    except Exception:
+        pass     # what else is wrong with the body, the build says in its own words
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def fenced_spans(text: str) -> list[tuple[int, int]]:

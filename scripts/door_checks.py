@@ -1518,6 +1518,24 @@ def a_title_cannot_close_an_issue_through_the_commit_message(make) -> None:
     assert s.record("a-new-essay")["title"] == "Fixes #4, closes GH-5 and resolves konradish/other#6", "the title itself is not changed"
 
 
+def an_essay_that_is_slow_to_render_is_refused_before_it_reaches_master(make) -> None:
+    """The library that turns Markdown into a page is slow on long runs of unfinished links, and an essay that is slow
+    stays slow in every build after it. The door refuses a drop that takes too long to render, with the reason."""
+    s = make()
+    was = rel.RENDER_SECONDS
+    rel.RENDER_SECONDS = 1
+    try:
+        s.drop("slow-essay.md", "[x](" * 15_000)
+        s.drop("quick-essay.md", "An ordinary essay.\n", title="A Quick One")
+        began = time.monotonic()
+        same(s.run(), 1, "exit code")
+        assert time.monotonic() - began < 60, "the slow essay was built"
+    finally:
+        rel.RENDER_SECONDS = was
+    assert "seconds to turn into a page" in s.reasons("slow-essay.md"), s.reasons("slow-essay.md")
+    assert s.on_master("content/posts/slow-essay.md") is None and s.on_master("content/posts/quick-essay.md") is not None
+
+
 def a_title_or_a_file_name_cannot_forge_a_line(make) -> None:
     """A title is one line wherever it is used, and a file name with a line break in it cannot start a log line."""
     s = make()
@@ -2086,6 +2104,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once,
     a_drop_that_is_still_being_written_is_read_on_a_later_run,
     a_title_cannot_close_an_issue_through_the_commit_message,
+    an_essay_that_is_slow_to_render_is_refused_before_it_reaches_master,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,

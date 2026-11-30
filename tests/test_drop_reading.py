@@ -105,3 +105,22 @@ def test_a_date_before_the_year_2000_is_refused_as_a_slip(day):
     with pytest.raises(ValueError, match="before the year 2000"):
         rel.parse_source(f"---\ntitle: t\nexcerpt: e\ndate: {day}\n---\nBody.\n", TODAY)
     assert rel.parse_source("---\ntitle: t\nexcerpt: e\ndate: 2000-01-01\n---\nBody.\n", TODAY)[0]["date"] == dt.date(2000, 1, 1)
+
+
+@pytest.mark.parametrize("shape", ["[x](", "![x](", "<a "])
+def test_an_essay_that_is_slow_to_render_is_refused_in_seconds(shape):
+    """Python-Markdown took 192 seconds over a hundred kilobytes of "[x](", and the essay, once published, slowed every
+    build after it (61 seconds for a plain build). The door renders a drop once, under a timer."""
+    began = time.monotonic()
+    with pytest.raises(rel.Refused, match="seconds to turn into a page"):
+        rel.render_within(shape * (60_000 // len(shape)), "A title", seconds=1)
+    assert time.monotonic() - began < 10, "the timer did not stop the rendering"
+
+
+def test_an_ordinary_essay_renders_well_inside_the_limit_and_the_timer_is_put_away():
+    import signal
+    body = (ROOT / "content" / "bridge-2.md").read_text().split("---\n", 2)[2] * 20
+    began = time.monotonic()
+    rel.render_within(body, "A title")
+    assert time.monotonic() - began < rel.RENDER_SECONDS
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0), "the timer was left running"
