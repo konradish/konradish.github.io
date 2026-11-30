@@ -68,12 +68,36 @@ def kinds(text: str) -> list[str]:
     "The Plante\u0308dname swims, with a diaeresis laid inside it.",
     "[a link](https://example.com/%50lantedname)",
     '<a href="https://example.com/?q=Planted%20Twoword">a link</a>',
+    # what a browser's parser makes of the text, and a pattern over the text does not
+    "Notes on Planted<!-->name-->.",                                    # a comment the specification ends at once
+    "At Planted<!--> Twoword-->.",
+    "Notes on Planted<!--->name-->.",
+    "Planted<!-- x --!>name",
+    'Planted<span class="a>b">name</span> with a > in a quoted value.',
+    "Planted<span title='>'>name</span>",
+    "Planted\x00name with a zero byte, which a browser drops.",
+    "Planted\x08name with a backspace.",
+    "Planted\x7fname with a delete.",
+    "Planted\x9dname with a C1 control.",
+    "Planted&#157;name by entity.",
+    "<p>x</p>Planted<!-- -->name after a block.",
+    "<p>Planted</p><p>Twoword</p> in two paragraphs.",
+    "<ul><li>Planted</li><li>Twoword</li></ul>",
+    "<table><tr><td>Planted</td><td>Twoword</td></tr></table>",
+    "<em>x</em> Planted<!-- -->name after an inline element and a space.",
+    "<!-- Planted<br>Twoword -->",
+    "<!-- Plan<b>ted</b>name -->",
+    "<!-- Planted<span></span>name inside a comment -->",
+    "<![CDATA[Plantedname]]>",
+    "<?x Plantedname ?>",
+    "<noscript>Planted<!-->name--></noscript>",
 ])
 def test_a_deny_term_is_found_as_a_reader_sees_it(text):
     assert any("deny-term" in kind for kind in kinds(text)), text
 
 
 @pytest.mark.parametrize("text", [
+    "<em>x</em>Planted<!-- -->name is a longer word, as xPlantedname is without markup.",
     "A clean paragraph about checks.",
     "Plantednamesake and unplantedname are other words.",
     "Planted and Twoword far apart, in different sentences about other things entirely, never together.",
@@ -193,3 +217,29 @@ def test_a_picture_with_no_term_in_it_is_not_stopped():
     assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Software\0matplotlib version 3.9"), DENY) == []
     assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Comment\0Plantednamesake of a longer word"), ["Abc"]) == []
     assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Comment\0Abcdef"), ["Abc"]) == []
+
+
+LOOKALIKE_DENY = ["Zebrafish", "Quillon Street", "Moose"]
+
+
+@pytest.mark.parametrize("text", [
+    "The zebrafısh swims, with a dotless i.",
+    "The ᴢᴇʙʀᴀꜰɪꜱʜ swims, in small capitals.",
+    "On Quiłłon Street, with a stroke.",
+    "The Møøse is loose.",
+    "The \u202ehsifarbez\u202c swims, written backwards with an override.",
+    f"On \u202e{'Quillon Street'[::-1]}\u202c, backwards.",
+])
+def test_a_letter_drawn_like_another_and_text_written_backwards_by_an_override_are_the_name(text):
+    got = [reason for reason in rel.pii_scan(text, LOOKALIKE_DENY, "x") if "deny-term" in reason]
+    assert got, text
+
+
+def test_a_drop_with_a_control_character_is_refused_whatever_it_is_next_to():
+    """No essay needs one, and a browser drops some of them, so that the letters on either side are one word."""
+    assert rel.control_character("Planted\x00name") == ("U+0000", 1)
+    assert rel.control_character("a\nb\tc\r\nd") is None
+    assert rel.control_character("fine\n\nthen \x0c a form feed\n") == ("U+000C", 3)
+    assert rel.control_character("a\x85b") == ("U+0085", 1)
+    assert rel.control_character("a\x7fb") == ("U+007F", 1)
+    assert rel.control_character("caf\u00e9, \u200b, \u2028, \ufeff") is None   # format characters are read by the scans, not refused

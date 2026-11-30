@@ -508,6 +508,11 @@ def terms_and_data_are_found_as_a_reader_sees_them(make) -> None:
         "hyphen-after": "A Plantedname-like thing.", "hyphen-before": "A non-Plantedname thing.", "underscore": "A Plantedname_ thing.",
         "alt-text": "![Planted&#110;ame on a chart](/blog/alt-text/x.png)", "link-title": '[a page](https://example.com "Planted&#110;ame")',
         "attribute": '<p title="Planted&#110;ame">Words.</p>',
+        "comment-opener": "Notes on Planted<!-->name-->.", "comment-opener-two-words": "At Planted<!--> Twoword-->.",
+        "bang-comment-end": "Planted<!-- x --!>name is here.", "quoted-greater-than": 'Planted<span class="a>b">name</span> is here.',
+        "after-a-block": "<p>x</p>Planted<!-- -->name is here.", "comment-with-markup": "<!-- Planted<br>Twoword -->",
+        "zero-byte": "Planted\x00name is here.", "backspace": "Planted\x08name is here.", "delete": "Planted\x7fname is here.",
+        "c1-control": "Planted\u009dname is here.",
         "phone": "Call &#52;69-555-0100 today.", "email": "Write to hidden&#64;example.org today.",
         "path": "Look in /home/someone/notes/ today.", "lan-host": f"Open planted-host.{zw}lan today.",
     }

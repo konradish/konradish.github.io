@@ -375,6 +375,10 @@ def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str]
         raise Refused(["the drop is not UTF-8 text"]) from None
     except OSError:
         raise Refused(["the drop is not a regular file; a symbolic link is never read"]) from None
+    odd = rel.control_character(text)
+    if odd:
+        raise Refused([f"the drop holds a control character ({odd[0]}, on line {odd[1]}). An essay needs none, and a browser drops "
+                       "some of them, so the letters on either side of it are one word. Write the text without it"])
     try:
         fm, body = rel.parse_source(text, settings.now().date())
     except Exception as e:

@@ -179,8 +179,6 @@ def load_deny_terms(path: Path) -> list[str]:
 # A reader sees a page, not the bytes that make it. A term written with an entity, a soft hyphen, a
 # zero-width space, full-width letters, emphasis or an empty tag in the middle is on the page all the
 # same. So every text is scanned as written and again as a reader sees it, in more than one reading.
-TAG = re.compile(r"</?[A-Za-z][^<>]*>|<![^<>]*>|<\?[^<>]*>")
-ATTRIBUTE = re.compile(r"""[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
 # The gaps are bounded. A drop is read by an unattended publisher that holds the lock while it reads, and a pattern
 # that looks to the end of the text for each of ten thousand openings it never finds an end for takes minutes.
 MARKDOWN_LINK = re.compile(r"""!?\[([^\]\n]{0,300})\]\(\s*([^)\s]{0,500})(?:\s+(?:"([^"]{0,300})"|'([^']{0,300})'))?\s*\)""")
@@ -199,22 +197,17 @@ LOOKALIKES = {ord(letter): latin for letter, latin in (
     ("\u0420", "p"), ("\u0421", "c"), ("\u0422", "t"), ("\u0425", "x"), ("\u0423", "y"),
     ("\u03bf", "o"), ("\u03bd", "v"), ("\u0391", "a"), ("\u0392", "b"), ("\u0395", "e"), ("\u0396", "z"), ("\u0397", "h"),
     ("\u0399", "i"), ("\u039a", "k"), ("\u039c", "m"), ("\u039d", "n"), ("\u039f", "o"), ("\u03a1", "p"), ("\u03a4", "t"),
-    ("\u03a5", "y"), ("\u03a7", "x"))}
-
-
-def split_comments(text: str, gap: str) -> tuple[str, list[str]]:
-    """The text with each HTML comment replaced by `gap`, and what each comment held. A comment that is never
-    closed is left in the text as it is, so that what follows it is still read."""
-    out, held, at = [], [], 0
-    while (start := text.find("<!--", at)) != -1:
-        end = text.find("-->", start + 4)
-        if end == -1:
-            break
-        out += [text[at:start], gap]
-        held.append(text[start + 4:end])
-        at = end + 3
-    out.append(text[at:])
-    return "".join(out), held
+    ("\u03a5", "y"), ("\u03a7", "x"),
+    # a letter with a stroke or no dot, and the small capitals, which are drawn as capitals of a smaller size
+    ("\u0131", "i"), ("\u0142", "l"), ("\u00f8", "o"), ("\u0111", "d"), ("\u0127", "h"), ("\u0167", "t"), ("\u0261", "g"),
+    ("\u1d00", "a"), ("\u0299", "b"), ("\u1d04", "c"), ("\u1d05", "d"), ("\u1d07", "e"), ("\ua730", "f"), ("\u0262", "g"),
+    ("\u029c", "h"), ("\u026a", "i"), ("\u1d0a", "j"), ("\u1d0b", "k"), ("\u029f", "l"), ("\u1d0d", "m"), ("\u0274", "n"),
+    ("\u1d0f", "o"), ("\u1d18", "p"), ("\u0280", "r"), ("\ua731", "s"), ("\u1d1b", "t"), ("\u1d1c", "u"), ("\u1d20", "v"),
+    ("\u1d21", "w"), ("\u028f", "y"), ("\u1d22", "z"))}
+# Text laid out right to left by an override is read backwards by a person; a name written backwards that way is the name.
+RIGHT_TO_LEFT = re.compile("[\u202b\u202e\u2067]")
+# Anything that is a control character and not a line end or a tab. A drop holds none of these.
+CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 def unescaped(text: str) -> str:
@@ -229,31 +222,81 @@ def unescaped(text: str) -> str:
 
 def tidy(text: str) -> str:
     """Entities read, compatibility forms folded (full-width letters, ligatures, odd spaces), every character
-    that takes no room taken out, and the marks put on a letter taken off it, so that the letters a reader sees
+    that takes no room taken out (a control character too: a browser drops a NUL from a text, and the letters on either side are one
+    word), and the marks put on a letter taken off it, so that the letters a reader sees
     are next to each other: a name with an accent laid inside it, or with a Cyrillic letter drawn like a Latin
     one, is the name."""
     folded = unicodedata.normalize("NFKD", unescaped(text)).translate(DASHES)
-    shown = "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) not in ("Cf", "Mn"))
+    shown = "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) not in ("Cf", "Mn")
+                    and not (unicodedata.category(ch) == "Cc" and not ch.isspace()))   # a control takes no room: NUL, backspace, DEL, C1
     return shown.translate(LOOKALIKES)
 
 
+# The tags that start a new line or a new box: what is on either side of one is two words. A tag that is not here (a, b, em,
+# span, code, a tag the page made up) sets its text in the line, so that what is on either side of it is one word.
+BLOCK = frozenset(("address article aside blockquote body br caption center col colgroup dd details dialog dir div dl dt "
+                   "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html legend li main menu "
+                   "nav ol optgroup option p pre section summary table tbody td tfoot th thead title tr ul").split())
+
+
+def control_character(text: str) -> tuple[str, int] | None:
+    """The first control character in a text that is not a line end or a tab, as ("U+0000", its line), or None."""
+    found = CONTROL.search(text)
+    return (f"U+{ord(found.group(0)):04X}", text.count("\n", 0, found.start()) + 1) if found else None
+
+
+def markup_out(text: str, carried: list[str]) -> list[str]:
+    """The text of some markup as a reader sees it, read as a browser reads it: three ways. One lays the text out as
+    the tags do (a block tag is a gap, an inline tag is nothing, a comment is nothing), and two are the extremes (every tag
+    nothing, every tag a space). The strings the markup carries (attribute values, comments, a doctype's name) go
+    into `carried`, to be read each on its own."""
+    forms = []
+    for tokens in build.read_both_ways(text, fragment=True):
+        exact: list[str] = []
+        joined: list[str] = []
+        spaced: list[str] = []
+        for token in tokens:
+            if token.kind == "text":
+                for form in (exact, joined, spaced):
+                    form.append(token.data)
+            elif token.kind in ("start", "end"):
+                exact.append(" " if token.name in BLOCK else "")
+                joined.append("")
+                spaced.append(" ")
+                if token.kind == "start":
+                    carried += [value for value in token.data.values() if value]
+            else:
+                if token.kind == "comment":
+                    carried.append(token.data)
+                elif token.name:
+                    carried.append(token.name)
+                exact.append("")
+                joined.append("")
+                spaced.append(" ")
+        forms += ["".join(form) for form in (exact, joined, spaced)]
+    return forms
+
+
 def readings(text: str) -> list[str]:
-    """The text as written, and as a reader sees it: markup out, joined with nothing (so a word split by
-    a tag is whole) and again joined with a space (so two words kept apart by a tag stay two), and the
-    strings the markup carries, each on its own: attribute values, link addresses and titles, comments."""
-    carried: list[str] = split_comments(text, "")[1]
-    for tag in TAG.findall(text):
-        carried += [next(part for part in match.groups() if part is not None) for match in ATTRIBUTE.finditer(tag)]
+    """The text as written, and as a reader sees it: read as a browser reads it (entities decoded, markup out, joined as
+    the tags lay it out, and joined with nothing and with a space, so that a word split by a tag is whole and two words kept
+    apart by a tag stay two), and the strings the markup carries, each on its own: attribute values, link addresses and
+    titles, comments (a comment is read for its own markup too)."""
+    carried: list[str] = []
 
     def link(match: re.Match) -> str:
         carried.extend(part for part in match.groups()[1:] if part)
         return match.group(1)
 
     out = [text]
-    for gap in ("", " "):
-        seen = MARKDOWN_LINK.sub(link, TAG.sub(gap, split_comments(text, gap)[0]))
-        out.append(tidy(seen))
+    for form in markup_out(text, carried):
+        out.append(tidy(MARKDOWN_LINK.sub(link, form)))
+    for piece in list(carried):
+        if "<" in piece:   # a comment, or an attribute value, with markup of its own
+            carried += markup_out(piece, [])
     out += [tidy(form) for piece in carried for form in (piece, unquote(piece))]   # an address may spell a letter as %7A
+    if RIGHT_TO_LEFT.search(text):
+        out += [form[::-1] for form in out[1:]]
     return list(dict.fromkeys(piece for piece in out if piece.strip()))
 
 
