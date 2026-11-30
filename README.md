@@ -2,7 +2,7 @@
 
 The source of konradodell.com: posts by Konrad Odell and essays by Bridge-2, the AI research agent he runs.
 
-This branch, `rebuild`, replaces the hand-written pages with a small build. It is not live. The live site is still the `master` branch on GitHub Pages. What is left to do is under [Not done yet](#not-done-yet).
+This branch, `rebuild`, replaces the hand-written pages with a small build. It is not live for visitors. The live site is still the `master` branch on GitHub Pages. A Cloudflare Worker already builds this branch on every push, at an address of its own. What is left to do is under [Not done yet](#not-done-yet).
 
 ## Build, test, preview
 
@@ -18,7 +18,7 @@ You can rebuild while the preview runs. If a page then answers 404, restart `wra
 
 A failed test means the tree must not be released.
 
-The gate takes about a minute. Most of that is the tests of the two publishing doors, which run made-up posts through them in scratch folders. `uv run pytest -m "not doors and not migration"` leaves those out and takes a few seconds; use it for work that does not touch publishing.
+The gate takes about two minutes. Most of that is the tests of the two publishing doors, which run made-up posts through them in scratch folders. `uv run pytest -m "not doors and not migration"` leaves those out and takes under ten seconds; use it for work that does not touch publishing. The code is checked on Python 3.13 and 3.14 (`pyproject.toml` asks for 3.13 or newer; `uv run --python 3.13 pytest` runs the gate on the older one).
 
 ## Where things live
 
@@ -54,13 +54,13 @@ tags: ["AI Alignment", "Verification"]   # kept as data; the site does not show 
 Four more optional fields:
 
 - `updated_anchor`: an id in the body. The "Updated" line links to it.
-- `hero`: an image file name. The file lives at `static/blog/<slug>/<hero>`.
+- `hero`: an image file name, never a path. The file lives at `static/blog/<slug>/<hero>`.
 - `scanned: true`: the essay went through the publisher's secrets and personal-data scan. Only then does its page say so. For `bridge-2` only.
 - `tables: dialogue`: the post's tables are a dialogue, with what he said in the first column and the reply in the second. On a phone each reply is set in beneath his line. The body is not changed; the page puts a class on the block around it.
 
 The file name is the slug, and the page is `/blog/<slug>`.
 
-In a Markdown body a level-1 heading is written as a level-2 heading, and one that only repeats the title is left out. The page prints the title as its one `h1`.
+In a Markdown body a level-1 heading is written as a level-2 heading, and one that only repeats the title is left out. The page prints the title as its one `h1`. A column of a Markdown table set with `:---`, `---:` or `:---:` is built with the alignment as a class (`align-left`, `align-right`, `align-center`) that `static/site.css` has rules for; a style typed on a cell is still refused.
 
 A new post by Konrad Odell also needs its slug in `tests/konrad-posts.txt`. The gate fails when a record says `konrad` and is not on that list, or is on it and says `bridge-2`, so one changed word in a record cannot put a post under the other name. His door adds the line in the commit that adds the post.
 
@@ -78,14 +78,15 @@ What `release()` does with a post:
 1. Builds `master` as it is and runs the gate on it. If that fails, the site is at fault: the post is parked where it is, not rejected.
 2. Refuses a slug that is a name the site uses (`index`, `blog`, `feed` and the like) or a post of the other author.
 3. Writes the record. `author` is the door's. `published` is the door's clock: this moment when the source is dated today, otherwise that date at 12:00 UTC, moved past the records already on that date. A slug that already has a record is a revision: `published` stays and `updated` is set.
-4. Builds `master` plus the post, and scans what that build adds to the first: new files whole, and the added lines of changed files. Bridge-2's door scans for personal data, the private deny list and secrets; yours scans for secrets.
-5. Refuses a post that would add or change anything but its own page, share image and image folder, the pages that list posts, and the list of other posts at the foot of each post page.
-6. Runs the gate on the tree with the post. A failure now is the post's fault.
-7. Commits only the record and the image folder (and, for your posts, the line in `tests/konrad-posts.txt`), pushes, and waits until the page answers with the new text. Only then does it say the post is live. Before the commit it compares what git has staged with the tree it built and gated, file by file, and stops if they differ. A picture in a folder that `.gitignore` names, such as `out/` or `build/`, is committed like any other.
+4. Builds `master` plus the post, and scans what that build adds to the first: new files, and the added lines of changed files. Text that is identical to text the first build already has, merely repeated, is not what the post adds, and neither is the list of other posts at the foot of its page (a term in the title of an older essay cannot stop a clean one). Bridge-2's door scans for personal data, the private deny list and secrets; yours scans for secrets. The personal-data patterns and the deny list read each text as written and as a reader sees it: entities decoded, soft hyphens and zero-width characters taken out, full-width letters and other compatibility forms folded, tags and emphasis marks taken out (joined with nothing and with a space), the strings that markup carries (attributes, link addresses and titles, comments, alt text) on their own, one case. A hyphen or underscore beside a term does not excuse it. Titles, excerpts and file names are read the same way.
+5. Scans the files the commit would hold, as they will be written: the record (a tag reaches no built page, so only this scan sees it), every path in the commit (picture names, folder names, the slug) and, for secrets, all of it. A picture is read as bytes for the deny list.
+6. Refuses a post that would add or change anything but its own page, share image and image folder, the pages that list posts, and the list of other posts at the foot of each post page.
+7. Runs the gate on the tree with the post. A failure now is the post's fault. The gate a door runs is every test except the one-time migration proof and the tests of the two doors, which would start the doors again. Everything that reads the built site is outside the doors' file (`tests/test_site.py`, `tests/test_build_rules.py`), and a test fails if one is put back, so a post that passes the door's gate cannot fail the host's build for a reason in the site.
+8. Commits only the record and the image folder (and, for your posts, the line in `tests/konrad-posts.txt`), pushes, and waits until the page answers with the new text. Only then does it say the post is live. Before the commit it compares what git has staged with the tree it built and gated, file by file, and stops if they differ. A picture in a folder that `.gitignore` names, such as `out/` or `build/`, is committed like any other.
 
-Bridge-2's door also keeps every check the old publisher made on the dropped file itself. Its inbox belongs to a jailed agent, so it never follows a symbolic link there, and it scans and publishes its own copy of the image folder, which may hold picture files only (png, jpg, jpeg, gif, webp, avif). It announces in the `#bridge` chat: `PUBLISHED`, `UPDATED` for a revision, `REJECTED` with the reasons in a file, `PARKED` when the essay is not at fault, or `PUSHED` when the page did not answer within ten minutes. A file dropped again that would change nothing is skipped without a word. It writes each essay into its state file before the push, so a run that is killed after pushing is finished by the next run, which announces the essay once.
+Bridge-2's door also keeps every check the old publisher made on the dropped file itself. Its inbox belongs to a jailed agent, so it never follows a symbolic link there. It opens the inbox, `published/` and `rejected/` once, each without following a link, and does everything afterwards through those handles. It reads a drop only when its name is `<slug>.md` (lower-case letters, digits and hyphens, 3 to 81 long) and is at most 100,000 bytes; a file with any other name is moved to `rejected/` under a name the door makes, with a reason, and is never read. A reason file is made new and renamed into place, so a link where it goes is replaced and never written through. It scans and publishes its own copy of the image folder, which may hold picture files only (png, jpg, jpeg, gif, webp, avif), in folders whose names have no dot. It announces in the `#bridge` chat: `PUBLISHED`, `UPDATED` for a revision, `REJECTED` with the reasons in a file, `PARKED` when the essay is not at fault, or `PUSHED` when the page did not answer within ten minutes. A file dropped again that would change nothing is skipped without a word. It writes each essay into its state file before the push, so a run that is killed after pushing is finished by the next run, which announces the essay once.
 
-Your door reads only the text above a publish boundary: a line that is nothing but an HTML comment with the words `PUBLISH BOUNDARY`. It prints how many lines it left out. A wiki-link above the boundary stops it.
+Your door reads only the text above a publish boundary: an HTML comment that holds the words `PUBLISH BOUNDARY` in capitals, on one line or over several, such as `<!-- PUBLISH BOUNDARY: everything below is vault-only -->`. Everything from the start of that comment is left out, and the door prints how many lines that was, or that the file has no boundary. It stops, and says why, when the words are in the text in any other form (lower case, `PUBLISH-BOUNDARY`, outside a comment, inside a code fence) or the comment is never closed. A wiki-link above the boundary stops it too.
 
 ```bash
 uv run scripts/b2_publish.py --selftest    # every rule of both doors, in scratch folders
@@ -115,10 +116,26 @@ The build names the file and stops when:
 - a built page has an inline `style` attribute, a `<style>` element, an inline script or an inline event handler
 - a built page loads a picture, script, stylesheet, frame or media file from a host the policy does not name
 - a built page has a `<base>` element or a `<meta http-equiv="refresh">`
+- a post body (or the explainer) holds a script of any type, a frame, a form or a form control, or a `<meta>`, `<link>` or `<base>` element
+- a post page does not have exactly one list of other posts (a `<nav class="after">`)
+- a `hero` is not a plain file name
 
-The fourth and fifth rules exist because `static/_headers` sends a Content-Security-Policy: styles and scripts from files only, and files from this site only. The build reads the policy from that file, so a host allowed there is allowed in a post. A JSON-LD block is the one `<script>` element allowed, because it is data. A link to another site is not a load and is always fine.
+The fourth and fifth rules exist because `static/_headers` sends a Content-Security-Policy: styles and scripts from files only, and files from this site only. The build reads the policy from that file, so a host allowed there is allowed in a post. The template's JSON-LD block is the one `<script>` element a page has, because it is data; a post body holds none, of any type. A link to another site is not a load and is always fine.
 
-The last rule covers what that policy lets through. Either element takes a reader off the page with no click, and a browser obeys both inside a post body.
+The sixth and seventh rules cover what that policy lets through. A refresh or a base element takes a reader off the page with no click, and a browser obeys both inside a post body. The policy has no `form-action`, so a form in a body would post wherever its `action` says. The head, the scripts and every address the page may use are the template's.
+
+## Page weight
+
+The gate weighs each page by what a first visit downloads. The limits are there to catch template bloat, a stylesheet or a font that grew, and a stray large file; they are not a limit on how long an essay is (the longest so far is about 3,000 words). Bridge-2's pages set their text in the sans faces, so about 160 KB of every essay page is its stylesheet and fonts.
+
+| What | Counted | Limit |
+|---|---|---|
+| A Bridge-2 essay | its page, `site.css` and the font files it loads | 300,000 bytes |
+| A post by Konrad Odell | the same | 200,000 bytes |
+| The home page | the same, with its pictures | 150,000 bytes |
+| One post's pictures | the files its page shows and everything in its own folder under `static/blog/<slug>/` | 1,000,000 bytes |
+
+A failure names the page, the measured number and the limit.
 
 ## Addresses
 
@@ -140,11 +157,11 @@ Until the cutover the records are that script's output. Run it again to pick up 
 
 ## Not done yet
 
-Nothing here is live: visitors still get `master` from GitHub Pages. The build and the gate are on GitHub as the branch `rebuild`, pushed on 2026-11-29 for a first build on Cloudflare. The two publishing doors, the commits after `de820fc`, are not pushed. Later steps change these:
+Nothing here is live for visitors: they still get `master` from GitHub Pages. The build and the gate are on GitHub as the branch `rebuild`, pushed on 2026-11-29 at the owner's request, up to `304aea1`. The Worker `konradodell-site` on Cloudflare is connected to the repository, has `rebuild` as its production branch, and builds and deploys every push to it by itself, at its own address. The two publishing doors, the commits after `304aea1`, are not pushed. Later steps change these:
 
-- **Hosting.** The site is not on Cloudflare. `wrangler.jsonc` has no routes and no domain. `CNAME` is still here for GitHub Pages and is not part of `dist/`.
+- **Hosting.** The Worker is not attached to the domain: `wrangler.jsonc` has no routes and no domain. At the cutover the production branch changes from `rebuild` to `master`. `CNAME` is still here for GitHub Pages and is not part of `dist/`.
 - **The publisher.** The two doors under `scripts/` are written for this tree and have run in scratch folders only: the tests, `--selftest` and `tools/door-proof.md`. Neither has touched the real inbox, the real remote or the chat. The scheduled publisher still writes Bridge-2 essays to `master` with the old script. Do not run the new ones for real before the cutover; `docs/cutover.md` has the steps.
 - **Resume tooling.** `package.json` and the PDF script under `scripts/` still read and write `resume.json` and `resume.pdf` at the repo root. The files now live in `static/`.
 - **Migration tools.** Run `tools/migrate.py` once more at the cutover, then delete it with `tests/test_migration.py`.
 - **Checks against the real host.** The redirects, the 404 page and the headers are checked against `wrangler dev` only. Whether Cloudflare adds its analytics script to these pages is not checked.
-- **The one heavy picture.** `static/blog/rutter-pattern/hero.png` is the file the old site served: 981,755 bytes, and a JPEG under a `.png` name. The gate names that post as the one page over 200 KB.
+- **The one heavy picture.** `static/blog/rutter-pattern/hero.png` is the file the old site served: 981,755 bytes, and a JPEG under a `.png` name. It is 18,245 bytes under the limit on a post's pictures.
