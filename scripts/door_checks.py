@@ -526,6 +526,47 @@ def deny_term_in_an_old_page_does_not_block(make) -> None:
     assert whole == ["blog/old-essay.html: deny-term -> 'Plantedname'"], whole
 
 
+def what_is_committed_is_scanned_as_written(make) -> None:
+    """The commit holds the record, the picture folder and, for Konrad Odell's door, one more line. Each of those
+    is scanned as it will be committed: the record's text (a tag reaches no page, so only this scan sees it), every
+    path in the commit (a picture name, a folder name, the slug), and every file for secrets. A picture that is not
+    text is scanned for the deny list too."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    secret = token()
+
+    def esc(text: str) -> str:   # every character as a YAML escape, so that the source scan sees none of it
+        return "".join(f"\\x{ord(c):02x}" for c in text)
+
+    for key, value in {"deny": "Plantedname", "token": secret, "phone": "214-555-0199", "email": "someone@example.org",
+                       "path": "/home/someone/notes/", "lan": "planted-host.lan"}.items():
+        s.drop(f"tag-{key}.md", front=f'tags: ["{esc(value)}"]\n')
+    (s.inbox / "picture-name").mkdir()
+    (s.inbox / "picture-name" / "plantedname.png").write_bytes(png)
+    s.drop("picture-name.md")
+    (s.inbox / "folder-name" / "planted-twoword").mkdir(parents=True)
+    (s.inbox / "folder-name" / "planted-twoword" / "x.png").write_bytes(png)
+    s.drop("folder-name.md")
+    (s.inbox / "binary").mkdir()
+    (s.inbox / "binary" / "notes.png").write_bytes(b"Plantedname lives here \xff\xfe" + png)
+    s.drop("binary.md")
+    (s.inbox / "all-clean").mkdir()
+    (s.inbox / "all-clean" / "chart-one.png").write_bytes(png)
+    s.drop("all-clean.md", front='tags: ["a tag", "another tag"]\nhero: chart-one.png\n')
+    same(s.run(), 1, "exit code")
+    for key, kind in {"deny": "deny-term", "phone": "phone", "email": "email", "path": "home-path", "lan": "lan-host"}.items():
+        assert f"content/posts/tag-{key}.md: {kind}" in s.reasons(f"tag-{key}.md"), s.reasons(f"tag-{key}.md")
+    reasons = s.reasons("tag-token.md")
+    assert "committed: gitleaks github-pat in content/posts/tag-token.md" in reasons and secret not in reasons, reasons
+    assert "static/blog/picture-name/plantedname.png (file name): deny-term -> 'Plantedname'" in s.reasons("picture-name.md")
+    assert "static/blog/folder-name/planted-twoword/x.png (file name): deny-term -> 'Planted Twoword'" in s.reasons("folder-name.md")
+    assert "static/blog/binary/notes.png: deny-term -> 'Plantedname'" in s.reasons("binary.md"), s.reasons("binary.md")
+    for name in ("tag-deny", "tag-token", "tag-phone", "tag-email", "tag-path", "tag-lan", "picture-name", "folder-name", "binary"):
+        assert s.on_master(f"content/posts/{name}.md") is None, f"{name} reached master"
+    assert s.on_master("content/posts/all-clean.md") is not None and s.reasons("all-clean.md") == "", s.reasons("all-clean.md")
+    same(s.last_commit()[1], ["content/posts/all-clean.md", "static/blog/all-clean/chart-one.png"], "the one clean commit")
+
+
 def a_page_outside_its_own_is_refused(make) -> None:
     """An essay may add or change its own page, picture and image folder, and the lists of posts. If the
     site is built so that an essay changes anything else, the essay is rejected."""
@@ -1302,7 +1343,7 @@ def gitleaks_reads_what_the_build_adds(make) -> None:
     reasons = s.reasons("carries-a-token.md")
     assert "built: gitleaks" in reasons and "blog/carries-a-token.html" in reasons, reasons
     assert secret not in reasons, "the reason file repeats the secret"
-    same(calls, ["source", "built"], "scans run")
+    same(calls, ["source", "built", "committed"], "scans run")
     same(s.commits(), 1, "commits on master")
 
 
@@ -1505,6 +1546,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     terms_and_data_are_found_as_a_reader_sees_them,
     deny_term_only_in_the_title_is_caught_in_the_lists,
     deny_term_in_an_old_page_does_not_block,
+    what_is_committed_is_scanned_as_written,
     a_page_outside_its_own_is_refused,
     a_new_essay_changes_only_its_own_files_and_the_lists,
     a_comment_in_an_essay_does_not_poison_the_next_drop,

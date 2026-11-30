@@ -248,12 +248,19 @@ def pii_scan(text: str, deny_terms: list[str], label: str) -> list[str]:
                 reason = f"{label}: {name} -> {hit!r}"
                 if reason not in reasons:
                     reasons.append(reason)
-    forms = deny_forms(seen_texts)
+    reasons += [f"{label}: deny-term -> {term!r}" for term in deny_hits(seen_texts, deny_terms)]
+    return reasons
+
+
+def deny_hits(texts: list[str], deny_terms: list[str]) -> list[str]:
+    """The deny-list terms found in any reading of the texts, each once, as the list has them."""
+    forms = deny_forms(texts)
+    found = []
     for term in deny_terms:
         wanted = " ".join(tidy(term).casefold().split())
         if wanted and any(has_term(form, wanted) for form in forms):
-            reasons.append(f"{label}: deny-term -> {term!r}")
-    return reasons
+            found.append(term)
+    return found
 
 
 def gitleaks_scan(path: Path, label: str) -> list[str]:
@@ -734,17 +741,47 @@ def outside_its_own(changes: Changes, slug: str, first: Path, second: Path) -> l
     return outside
 
 
+def committed_files(tree: Path, files: list[str]) -> dict[str, Path]:
+    """Every file a commit of these paths would hold, by its name in the repository: a path names a file,
+    or a folder and everything under it."""
+    found: dict[str, Path] = {}
+    for name in files:
+        path = tree / name
+        for item in (sorted(p for p in path.rglob("*") if not p.is_dir()) if path.is_dir() else [path]):
+            found[item.relative_to(tree).as_posix()] = item
+    return found
+
+
+def scan_committed(tree: Path, files: list[str], deny_terms: list[str] | None, into: Path) -> list[str]:
+    """What the commit would hold, scanned as it will be written. Each file is copied under its own
+    name into `into`, for the scanner that reads files. With a deny list (a door that scans for
+    personal data), each file's text and each path is read for personal data and the deny list: a
+    tag reaches no built page, and a picture's name, or the name of a folder around it, is public
+    in the repository and in the address of the picture. A file that is not text is read as bytes
+    for the deny list, because a name can sit in a picture's metadata."""
+    reasons: list[str] = []
+    for name, path in committed_files(tree, files).items():
+        target = into / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        if deny_terms is None:
+            continue
+        reasons += pii_scan(name, deny_terms, f"{name} (file name)")
+        data = path.read_bytes()
+        try:
+            reasons += pii_scan(data.decode("utf-8"), deny_terms, name)
+        except UnicodeDecodeError:
+            reasons += [f"{name}: deny-term -> {term!r}" for term in deny_hits([data.decode("latin-1")], deny_terms)]
+    return reasons
+
+
 def staged_differs(site: Path, tree: Path, files: list[str]) -> list[str]:
     """The post's files as git has staged them, against the same paths in the tree that was
     built, scanned and gated: every name that one side lacks or that does not hold the same
     bytes. Left to itself git leaves out a file that .gitignore names, and the site's own
     settings can have it rewrite a file on the way in; either way the commit would not be the
     tree that passed."""
-    built: dict[str, Path] = {}
-    for name in files:
-        path = tree / name
-        for item in (sorted(p for p in path.rglob("*") if not p.is_dir()) if path.is_dir() else [path]):
-            built[item.relative_to(tree).as_posix()] = item
+    built = committed_files(tree, files)
     hashed = subprocess.run(["git", "hash-object", "--no-filters", "--stdin-paths"], cwd=site, capture_output=True, text=True,
                             input="".join(f"{path}\n" for path in built.values()), timeout=300)
     listed = subprocess.run(["git", "ls-files", "--cached", "--stage", "-z", "--", *files], cwd=site, capture_output=True,
@@ -952,12 +989,15 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
         added_files = work / "added"
         added = what_is_added(dist_a, dist_b, changes, added_files)
         reasons = []
+        deny_terms = load_deny_terms(settings.deny_file) if door.pii else None
         if door.pii:
-            deny_terms = load_deny_terms(settings.deny_file)
             for name, text in added.items():
                 reasons += pii_scan(text, deny_terms, name)
         if changes.added or changes.changed:
             reasons += settings.gitleaks(added_files, "built")
+        committed = work / "committed"
+        reasons += scan_committed(with_post, files, deny_terms, committed)
+        reasons += settings.gitleaks(committed, "committed")
         outside = outside_its_own(changes, slug, dist_a, dist_b)
         if outside:
             reasons.append("the post would change files that are not its own page, picture or image folder, "
