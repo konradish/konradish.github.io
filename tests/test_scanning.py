@@ -61,6 +61,13 @@ def kinds(text: str) -> list[str]:
     "<!-- a first one --> then <!-- Plantedname inside a second -->",
     "<!-- first never closed <!-- second --> Plantedname after.",
     "[Planted](" + "https://example.com/" + "x" * 400 + ") Twoword after a long address.",
+    "The Plant\u0435dname swims, with a Cyrillic e.",
+    "The \u0420lantedname swims, with a Cyrillic capital er.",
+    "The Plantedn\u0430me swims, with a Cyrillic a.",
+    "The Plantedna\u0301me swims, with an accent laid inside it.",
+    "The Plante\u0308dname swims, with a diaeresis laid inside it.",
+    "[a link](https://example.com/%50lantedname)",
+    '<a href="https://example.com/?q=Planted%20Twoword">a link</a>',
 ])
 def test_a_deny_term_is_found_as_a_reader_sees_it(text):
     assert any("deny-term" in kind for kind in kinds(text)), text
@@ -72,6 +79,8 @@ def test_a_deny_term_is_found_as_a_reader_sees_it(text):
     "Planted and Twoword far apart, in different sentences about other things entirely, never together.",
     "Contact contact@konradodell.com or bridge-2@konradodell.com.",
     "Version 10 of a thing, and 2026-11-29T16:00:00Z.",
+    "Caf\u00e9, na\u00efve, \u00fcber, Z\u00fcrich and \u0447\u0438\u0442\u0430\u0442\u044c \u043f\u043e-\u0440\u0443\u0441\u0441\u043a\u0438 are ordinary words.",
+    "A link to [a page](https://example.com/a%20page%2Fwith%20escapes).",
 ])
 def test_ordinary_text_is_not_stopped(text):
     assert kinds(text) == [], text

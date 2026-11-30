@@ -40,6 +40,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from urllib.parse import unquote
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -187,6 +188,15 @@ SEPARATORS = re.compile(r"[-_./\\:]+")
 INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
 # The dashes and minus signs that compatibility folding leaves as they are, read as a hyphen.
 DASHES = {ord(ch): "-" for ch in "\u058a\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212\ufe58\ufe63"}
+# Cyrillic and Greek letters that are drawn the same as a Latin one. A name written with one of them is the name to a reader.
+LOOKALIKES = {ord(letter): latin for letter, latin in (
+    ("\u0430", "a"), ("\u0435", "e"), ("\u043e", "o"), ("\u0440", "p"), ("\u0441", "c"), ("\u0443", "y"), ("\u0445", "x"),
+    ("\u0456", "i"), ("\u0458", "j"), ("\u0455", "s"), ("\u04bb", "h"), ("\u0501", "d"), ("\u04cf", "l"),
+    ("\u0410", "a"), ("\u0412", "b"), ("\u0415", "e"), ("\u041a", "k"), ("\u041c", "m"), ("\u041d", "h"), ("\u041e", "o"),
+    ("\u0420", "p"), ("\u0421", "c"), ("\u0422", "t"), ("\u0425", "x"), ("\u0423", "y"),
+    ("\u03bf", "o"), ("\u03bd", "v"), ("\u0391", "a"), ("\u0392", "b"), ("\u0395", "e"), ("\u0396", "z"), ("\u0397", "h"),
+    ("\u0399", "i"), ("\u039a", "k"), ("\u039c", "m"), ("\u039d", "n"), ("\u039f", "o"), ("\u03a1", "p"), ("\u03a4", "t"),
+    ("\u03a5", "y"), ("\u03a7", "x"))}
 
 
 def split_comments(text: str, gap: str) -> tuple[str, list[str]]:
@@ -215,10 +225,13 @@ def unescaped(text: str) -> str:
 
 
 def tidy(text: str) -> str:
-    """Entities read, compatibility forms folded (full-width letters, ligatures, odd spaces), and every
-    character that takes no room taken out, so that the letters a reader sees are next to each other."""
-    folded = unicodedata.normalize("NFKC", unescaped(text)).translate(DASHES)
-    return "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) != "Cf")
+    """Entities read, compatibility forms folded (full-width letters, ligatures, odd spaces), every character
+    that takes no room taken out, and the marks put on a letter taken off it, so that the letters a reader sees
+    are next to each other: a name with an accent laid inside it, or with a Cyrillic letter drawn like a Latin
+    one, is the name."""
+    folded = unicodedata.normalize("NFKD", unescaped(text)).translate(DASHES)
+    shown = "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) not in ("Cf", "Mn"))
+    return shown.translate(LOOKALIKES)
 
 
 def readings(text: str) -> list[str]:
@@ -237,7 +250,7 @@ def readings(text: str) -> list[str]:
     for gap in ("", " "):
         seen = MARKDOWN_LINK.sub(link, TAG.sub(gap, split_comments(text, gap)[0]))
         out.append(tidy(seen))
-    out += [tidy(piece) for piece in carried]
+    out += [tidy(form) for piece in carried for form in (piece, unquote(piece))]   # an address may spell a letter as %7A
     return list(dict.fromkeys(piece for piece in out if piece.strip()))
 
 
