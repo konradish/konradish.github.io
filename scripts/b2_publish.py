@@ -84,7 +84,7 @@ SETTLE = 60
 
 
 def commit_message(source: Source, new: bool) -> str:
-    return (f"Bridge-2 essay{'' if new else ' update'}: {source.title}\n\n"
+    return (f"Bridge-2 essay{'' if new else ' update'}: {rel.for_a_commit(source.title)}\n\n"
             "Published by scripts/b2_publish.py after gitleaks + PII scan.")
 
 

@@ -96,3 +96,12 @@ def test_many_small_files_are_refused_too(tmp_path):
         (folder / f"p{number}.png").write_bytes(b"x")
     problems = rel.hold_folder(folder, tmp_path / "held")
     assert len(problems) == 1 and "files" in problems[0], problems
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "1970-01-01", "1999-12-31"])
+def test_a_date_before_the_year_2000_is_refused_as_a_slip(day):
+    """No post here is older than the web page it is on. 0001-01-01 and 1970-01-01 were published, and the feed and the site map
+    still parsed, which is no reason for them to be a date."""
+    with pytest.raises(ValueError, match="before the year 2000"):
+        rel.parse_source(f"---\ntitle: t\nexcerpt: e\ndate: {day}\n---\nBody.\n", TODAY)
+    assert rel.parse_source("---\ntitle: t\nexcerpt: e\ndate: 2000-01-01\n---\nBody.\n", TODAY)[0]["date"] == dt.date(2000, 1, 1)

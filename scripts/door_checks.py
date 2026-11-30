@@ -1507,6 +1507,17 @@ def text_a_record_cannot_keep_is_refused_not_left_to_stick(make) -> None:
     same(len(s.said), len(refused) + 2, "chat lines")
 
 
+def a_title_cannot_close_an_issue_through_the_commit_message(make) -> None:
+    """The title of an essay is in the subject of the public commit, and GitHub closes an issue of the repository from a
+    commit on its default branch that says "Fixes #4". The title is the agent's; the number is not made a reference."""
+    s = make()
+    s.drop("a-new-essay.md", title="Fixes #4, closes GH-5 and resolves konradish/other#6")
+    same(s.run(), 0, "exit code")
+    subject = s.last_commit()[0]
+    assert "Fixes # 4" in subject and not re.search(r"#\d|GH-\d", subject), subject
+    assert s.record("a-new-essay")["title"] == "Fixes #4, closes GH-5 and resolves konradish/other#6", "the title itself is not changed"
+
+
 def a_title_or_a_file_name_cannot_forge_a_line(make) -> None:
     """A title is one line wherever it is used, and a file name with a line break in it cannot start a log line."""
     s = make()
@@ -1992,6 +2003,18 @@ def his_pictures_are_all_committed(make) -> None:
     same((s.his_state()[0], sh(["git", "status", "--porcelain", "--ignored"], cwd=his)), (s.head(), ""), "his checkout afterwards")
 
 
+def his_door_refuses_a_file_that_is_not_text(make) -> None:
+    """A file that is not UTF-8 ended in an uncaught UnicodeDecodeError and a traceback. It is a refusal with a reason."""
+    s = make()
+    path = s.write_post("not-text.md")
+    path.write_bytes(path.read_bytes() + b"\xff\xfe\x80 a byte that is not UTF-8\n")
+    before = s.his_state()
+    code, said = s.his_door(path)
+    same(code, 1, "exit code")
+    assert "not UTF-8 text" in said and "Traceback" not in said, said
+    same(s.his_state(), before, "his checkout")
+
+
 def his_post_passes_the_real_gate(make) -> None:
     """On the real site with the real gate: his post is published, because the door put its slug on the list the gate reads."""
     s = make(full=True, gate=rel.run_gate)
@@ -2012,6 +2035,7 @@ HIS_CHECKS: list[Callable] = [
     his_revision_is_an_update,
     his_dry_run_touches_nothing,
     his_pictures_are_all_committed,
+    his_door_refuses_a_file_that_is_not_text,
     his_post_passes_the_real_gate,
 ]
 
@@ -2061,6 +2085,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_refused_drop_does_not_take_the_picture_folder_of_another_drop,
     a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once,
     a_drop_that_is_still_being_written_is_read_on_a_later_run,
+    a_title_cannot_close_an_issue_through_the_commit_message,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,

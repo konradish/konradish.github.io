@@ -64,6 +64,7 @@ RUNNING = {name: (ROOT / name).read_bytes() for name in
            ("build.py", "scripts/release.py", "scripts/b2_publish.py", "scripts/publish_post.py") if (ROOT / name).is_file()}
 
 UTC = dt.timezone.utc
+FIRST_DATE = dt.date(2000, 1, 1)    # 0001-01-01 and 1970-01-01 were published; they are slips, not dates
 HOME = Path.home()
 SITE_REMOTE = "https://github.com/konradish/konradish.github.io.git"
 CHAT_URL = "http://127.0.0.1:8772/call"
@@ -121,6 +122,12 @@ GATE = ["-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not migration and
 
 LIVE_WAIT = 600   # seconds to wait for a pushed post to answer
 LIVE_EVERY = 15
+
+
+def for_a_commit(text: str) -> str:
+    """A title for the subject of a public commit. GitHub closes an issue of the repository from a commit that says "Fixes #4"
+    or "closes GH-4" on its default branch, so a number is not left as one: `#4` is written `# 4`."""
+    return re.sub(r"(?i)\bgh-(?=\d)", "GH - ", re.sub(r"#(?=\d)", "# ", text))
 
 
 def one_line(text: str) -> str:
@@ -694,6 +701,8 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
         if not fm.get(k):
             raise ValueError(f"frontmatter missing '{k}'")
     d = source_date(fm["date"])
+    if d < FIRST_DATE:
+        raise ValueError(f"frontmatter date {d} is before the year 2000, which is a slip: write the day the essay is dated")
     if d > today:
         raise ValueError(f"frontmatter date {d} is in the future (The Guard shipped 9/23 dated 9/24)")
     for k in ("title", "excerpt"):
