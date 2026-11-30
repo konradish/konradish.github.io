@@ -1,6 +1,6 @@
 # Proof of the Bridge-2 door against real history
 
-Written by `tools/door_proof.py` on 2026-11-29 from commit `dc31013`. Python 3.14.6, Python-Markdown 3.11.4, gitleaks 8.30.1.
+Written by `tools/door_proof.py` on 2026-11-30 from commit `b43f2f9`. Python 3.13.3, Python-Markdown 3.11.4, gitleaks 8.30.1.
 
 The 16 sources are the Markdown files Bridge-2 dropped: the last drop of each essay, as the old publisher left them in its `published/` folder. Each was run through `scripts/b2_publish.py` in scratch folders: a bare repository as the remote, a scratch inbox, a deny list with one made-up term, a recorder where the chat would be, and "wait until live" as a build of what the scratch remote holds. gitleaks and the gate are the real ones.
 
