@@ -919,8 +919,10 @@ def an_ordinary_essay_is_not_stopped_by_its_weight(make) -> None:
 def a_page_or_its_pictures_over_the_limit_is_refused_and_the_reason_has_the_numbers(make) -> None:
     """Over a limit, the reason says what was measured and what the limit is."""
     s = make(gate=weight_gate)
-    paragraph = "A paragraph of plain words about checks and what they could have caught, set in *italic* where it matters. " * 6
-    s.drop("too-much-text.md", ("\n\n".join([paragraph] * 260)) + "\n", title="Too Much Text")
+    # Under the size a drop may have (100,000 bytes), and every italic word is more than twice as long in the page
+    paragraph = "*word* " * 50
+    s.drop("too-much-text.md", ("\n\n".join([paragraph.strip()] * 260)) + "\n", title="Too Much Text")
+    assert len(s.inbox.joinpath("too-much-text.md").read_bytes()) < b2_publish.MAX_DROP
     (s.inbox / "too-many-pictures").mkdir()
     (s.inbox / "too-many-pictures" / "big.png").write_bytes(png_of(1_100_000))
     s.drop("too-many-pictures.md", "Words.\n", title="Too Many Pictures")
