@@ -337,7 +337,9 @@ def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str]
     except Exception as e:
         raise Refused([f"frontmatter: {e}"]) from None
     slug = fm.get("slug") or name[:-len(".md")]
-    if not isinstance(slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
+    if not isinstance(slug, str):
+        raise Refused([f"slug must be text, in lower-case letters, digits and hyphens (it is {type(slug).__name__})"])
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,80}", slug):
         raise Refused([f"slug {rel.shorter(repr(slug), 80)} must be lowercase-kebab"])
     if inbox.is_shelf_name(slug):
         raise Refused([f"slug {slug!r} is the name of one of the publisher's own folders; choose another"])

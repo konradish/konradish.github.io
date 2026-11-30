@@ -531,12 +531,29 @@ class Outcome:
     front: dict = field(default_factory=dict)        # the record's front matter as stamped
 
 
+class FrontMatterLoader(yaml.SafeLoader):
+    """YAML for the front matter of a drop, without aliases. An alias is a name for a value written earlier, and a
+    few hundred bytes of aliases that name aliases are a value of billions of items: printing it, to put it in a
+    message, filled the host's memory. Nothing a front matter says needs one. An anchor (&name) with no alias to it
+    is only a label and is read."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.events.AliasEvent):
+            raise ValueError("the front matter has an alias (*name), which a drop may not use; write the value out")
+        return super().compose_node(parent, index)
+
+
 def source_date(value: object) -> dt.date:
     if isinstance(value, dt.datetime):
         return value.date()
     if isinstance(value, dt.date):
         return value
-    return dt.datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    if isinstance(value, str) and len(value) <= 64:
+        try:
+            return dt.datetime.strptime(value[:10], "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    raise ValueError("frontmatter 'date' must be a date written year-month-day, like 2026-11-29")
 
 
 def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
@@ -545,7 +562,7 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
     if not m:
         raise ValueError("no YAML frontmatter")
-    fm = yaml.safe_load(m.group(1)) or {}
+    fm = yaml.load(m.group(1), Loader=FrontMatterLoader) or {}
     if not isinstance(fm, dict):
         raise ValueError("frontmatter is not a list of keys")
     for k in ("title", "date", "excerpt"):
