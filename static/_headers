@@ -1,7 +1,9 @@
 # Response headers for every file Cloudflare serves from dist/.
 # One policy for the whole site. The two cloudflareinsights hosts are Cloudflare Web Analytics.
+# form-action and base-uri do not fall back to default-src: without them a form could post anywhere and a base element
+# could point every link of a page elsewhere. The site has no form and no base element.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; form-action 'none'; base-uri 'none'
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

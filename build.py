@@ -26,12 +26,15 @@ import shutil
 import sys
 from dataclasses import dataclass
 from html import unescape
-from html.parser import HTMLParser
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
+import html5lib
 import markdown
 import yaml
+from html5lib._tokenizer import HTMLTokenizer
+from html5lib.constants import tokenTypes
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from PIL import Image, ImageDraw, ImageFont
 
@@ -340,11 +343,81 @@ def allowed(address: str, sources: list[str]) -> bool:
     return (origin == SITE_URL and "'self'" in sources) or origin in sources
 
 
-class PageCheck(HTMLParser):
+# ---------------------------------------------------------------- reading a page as a browser does
+#
+# Every check below reads the tokens a browser's HTML parser makes of the text, and not a pattern over the text or the
+# standard library's looser parser. The two disagree where it matters: the specification ends a comment at `<!-->`,
+# `<!--->` and `--!>`, and a `<![CDATA[` opens a bogus comment that ends at the first `>`. A body that opened a comment
+# that way hid a form, a meta refresh, a base element or a script from the checks, and a browser showed them. html5lib
+# is the specification's tokenizer and tree builder in Python. The tree builder is run because it, not the tokenizer,
+# decides when the text of a script, a style, a title or a textarea is only text.
+#
+# What a browser does with `<noscript>` depends on whether it runs scripts: with scripts the content is text, without
+# them it is markup. A body can use the difference to put an element in one reading and not the other, so a text that
+# holds that word is read both ways.
+
+KINDS = {tokenTypes["Doctype"]: "doctype", tokenTypes["Characters"]: "text", tokenTypes["SpaceCharacters"]: "text",
+         tokenTypes["StartTag"]: "start", tokenTypes["EndTag"]: "end", tokenTypes["Comment"]: "comment"}
+
+
+class Token(NamedTuple):
+    kind: str                  # doctype, text, start, end or comment
+    name: str                  # the tag's name, in lower case, for a start or end tag
+    data: object               # the text or the comment; for a start tag, its attributes as a dict (the first of a repeated one wins)
+    start: tuple[int, int]     # (line, column) where the token begins: lines from 1, columns from 0
+    end: tuple[int, int]
+
+
+class _Tokens(HTMLTokenizer):
+    """The specification's tokenizer, keeping each token it makes with the place it was found."""
+
+    def __iter__(self):
+        end = (1, 0)
+        for token in super().__iter__():
+            kind = KINDS.get(token["type"])
+            if kind is not None:
+                begin, end = end, self.stream.position()
+                data = dict(token["data"]) if kind == "start" else token["data"] if kind in ("text", "comment") else None
+                self.parser.tokens.append(Token(kind, token.get("name") or "", data, begin, end))
+            yield token
+
+
+class _Reader(html5lib.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(namespaceHTMLElements=False)
+        self.tokens: list[Token] = []
+
+    def _parse(self, stream, innerHTML=False, container="div", scripting=False, **kwargs):
+        # html5lib's own, with the tokenizer that keeps what it makes (html5lib 1.1 is pinned: this is its private part)
+        self.innerHTMLMode, self.container, self.scripting = innerHTML, container, scripting
+        self.tokenizer = _Tokens(stream, parser=self, **kwargs)
+        self.reset()
+        self.mainLoop()
+
+
+def read_html(text: str, *, fragment: bool = False, scripting: bool = False) -> list[Token]:
+    """The tokens a browser's parser makes of this text, as a whole page, or as the inside of a div with `fragment`."""
+    reader = _Reader()
+    text = text.replace("\r\n", "\n").replace("\r", "\n")   # as the parser reads it, so that the positions are the text's
+    if fragment:
+        reader.parseFragment(text, "div", scripting=scripting)
+    else:
+        reader.parse(text, scripting=scripting)
+    return reader.tokens
+
+
+def read_both_ways(text: str, *, fragment: bool = False) -> list[list[Token]]:
+    """The reading with scripts off, and (only when the text has a noscript in it) the reading with scripts on."""
+    readings = [read_html(text, fragment=fragment)]
+    if re.search("noscript", text, re.I):
+        readings.append(read_html(text, fragment=fragment, scripting=True))
+    return readings
+
+
+class PageCheck:
     """Finds what the Content-Security-Policy would block, and collects ids."""
 
     def __init__(self, policy: dict[str, list[str]] | None = None) -> None:
-        super().__init__(convert_charrefs=True)
         self.policy = policy
         self.problems: list[str] = []      # what the content policy would block
         self.leaves: list[str] = []        # what the policy lets through and still takes the reader elsewhere
@@ -367,43 +440,46 @@ class PageCheck(HTMLParser):
                     found.append((LINK_FETCHES[rel], attrs["href"]))
         return found
 
-    def handle_starttag(self, tag, attrs):
-        a = dict(attrs)
-        where = f"line {self.getpos()[0]}"
-        if "id" in a and a["id"]:
+    def add(self, problems: list[str], message: str) -> None:
+        if message not in problems:
+            problems.append(message)
+
+    def handle_starttag(self, tag: str, a: dict, line: int) -> None:
+        where = f"line {line}"
+        if a.get("id"):
             self.ids.add(a["id"])
         if "style" in a:
-            self.problems.append(f"inline style attribute on <{tag}> at {where}")
+            self.add(self.problems, f"inline style attribute on <{tag}> at {where}")
         if tag == "style":
-            self.problems.append(f"<style> element at {where}")
+            self.add(self.problems, f"<style> element at {where}")
         if tag == "base":
-            self.leaves.append(f"<base> at {where} changes where every link after it goes")
+            self.add(self.leaves, f"<base> at {where} changes where every link after it goes")
         if tag == "meta" and (a.get("http-equiv") or "").strip().lower() == "refresh":
-            self.leaves.append(f'<meta http-equiv="refresh"> at {where} moves the reader to another address')
+            self.add(self.leaves, f'<meta http-equiv="refresh"> at {where} moves the reader to another address')
         if tag == "script" and not a.get("src") and (a.get("type") or "").lower() != "application/ld+json":
-            self.problems.append(f"inline script at {where}")
-        for name, value in attrs:
+            self.add(self.problems, f"inline script at {where}")
+        for name, value in a.items():
             if name.startswith("on"):
-                self.problems.append(f"inline event handler {name} on <{tag}> at {where}")
+                self.add(self.problems, f"inline event handler {name} on <{tag}> at {where}")
             # a browser drops tabs, line breaks and spaces inside an address before it reads the scheme
             if name in ADDRESS_ATTRIBUTES and re.sub(r"[\x00-\x20]", "", value or "").lower().startswith("javascript:"):
-                self.problems.append(f"javascript: address on <{tag}> at {where}")
+                self.add(self.problems, f"javascript: address on <{tag}> at {where}")
             if name == "ping":
-                self.problems.append(f"ping attribute on <{tag}> at {where} makes the browser send a request when the link is followed")
+                self.add(self.problems, f"ping attribute on <{tag}> at {where} makes the browser send a request when the link is followed")
         if self.policy is not None:
             for directive, address in self.fetched(tag, a):
                 sources = self.policy.get(directive, self.policy.get("default-src", []))
                 if not allowed(address, sources):
-                    self.problems.append(
-                        f"<{tag}> at {where} loads {address}, and {directive} allows only {' '.join(sources) or 'nothing'}")
-
-    handle_startendtag = handle_starttag
+                    self.add(self.problems,
+                             f"<{tag}> at {where} loads {address}, and {directive} allows only {' '.join(sources) or 'nothing'}")
 
 
 def scan_page(html: str, policy: dict[str, list[str]] | None = None) -> PageCheck:
     check = PageCheck(policy)
-    check.feed(html)
-    check.close()
+    for tokens in read_both_ways(html):
+        for token in tokens:
+            if token.kind == "start":
+                check.handle_starttag(token.name, token.data, token.start[0])
     return check
 
 
@@ -429,81 +505,58 @@ BODY_ELEMENTS = {
 }
 
 
-class BodyCheck(HTMLParser):
-    """Finds the elements a post body may not hold."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.problems: list[str] = []
-        self.seen: set[str] = set()
-
-    def handle_starttag(self, tag, attrs):
-        if tag in BODY_ELEMENTS and tag not in self.seen:
-            self.seen.add(tag)
-            self.problems.append(f"the body has a <{tag}> element (line {self.getpos()[0]} of the body): {BODY_ELEMENTS[tag]}")
-
-    handle_startendtag = handle_starttag
-
-
 def body_problems(html: str) -> list[str]:
-    check = BodyCheck()
-    check.feed(html)
-    check.close()
-    return check.problems
+    """The elements a post body may not hold, each named once, with the line of the body it first starts on. A start tag counts
+    whether or not the parser then makes an element of it (a frame in a body is dropped), because it was written."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for tokens in read_both_ways(html, fragment=True):
+        for token in tokens:
+            if token.kind == "start" and token.name in BODY_ELEMENTS and token.name not in seen:
+                seen.add(token.name)
+                problems.append(f"the body has a <{token.name}> element (line {token.start[0]} of the body): {BODY_ELEMENTS[token.name]}")
+    return problems
 
 
-class Lists(HTMLParser):
-    """Finds the list of other posts that every post page ends with: a <nav class="after"> element,
-    with its place in the page. It reads the page the way a browser does, so the same letters in a
-    comment, a script or an attribute value are not a list."""
-
-    def __init__(self, page: str) -> None:
-        super().__init__(convert_charrefs=True)
-        self.page = page
-        self.starts = [0] + [m.end() for m in re.finditer("\n", page)]
-        self.spans: list[tuple[int, int]] = []
-        self.opened: int | None = None
-        self.depth = 0
-
-    def here(self) -> int:
-        line, column = self.getpos()
-        return self.starts[line - 1] + column
-
-    def handle_starttag(self, tag, attrs):
-        if tag != "nav":
-            return
-        if self.opened is not None:
-            self.depth += 1
-        elif "after" in (dict(attrs).get("class") or "").split():
-            self.opened, self.depth = self.here(), 1
-
-    def handle_endtag(self, tag):
-        if tag != "nav" or self.opened is None:
-            return
-        self.depth -= 1
-        if self.depth == 0:
-            at = self.here()
-            closing = re.compile(r"</nav\s*>", re.I).match(self.page, at)
-            self.spans.append((self.opened, closing.end() if closing else at))
-            self.opened = None
+def other_posts_spans(page: str, scripting: bool = False) -> list[tuple[int, int]]:
+    """Where in a page each list of other posts starts and ends: every <nav> element with the class `after`, from its
+    start tag to its end tag (to the end of the page when it is never closed), as a browser reads the page, so the same
+    letters in a comment, a script or an attribute value are not a list. A list inside a list is another list. The
+    positions are in the page with its line ends made plain."""
+    text = page.replace("\r\n", "\n").replace("\r", "\n")
+    starts = [0] + [m.end() for m in re.finditer("\n", text)]
+    offset = lambda position: starts[position[0] - 1] + position[1]
+    spans: list[tuple[int, int]] = []
+    open_navs: list[int | None] = []      # for each nav still open: where it starts if it is a list, else None
+    for token in read_html(text, scripting=scripting):
+        if token.name != "nav":
+            continue
+        if token.kind == "start":
+            open_navs.append(offset(token.start) if "after" in (token.data.get("class") or "").split() else None)
+        elif token.kind == "end" and open_navs:
+            began = open_navs.pop()
+            if began is not None:
+                spans.append((began, offset(token.end)))
+    spans += [(began, len(text)) for began in open_navs if began is not None]
+    return sorted(spans)
 
 
-def other_posts_spans(page: str) -> list[tuple[int, int]]:
-    """Where in a page each list of other posts starts and ends."""
-    found = Lists(page)
-    found.feed(page)
-    found.close()
-    return found.spans
+def list_counts(page: str) -> set[int]:
+    """How many lists of other posts the page has, read with scripts off and, if it mentions noscript, with them on. A page is
+    right when the set is {1}."""
+    return {len(other_posts_spans(page, scripting)) for scripting in ((False, True) if re.search("noscript", page, re.I) else (False,))}
 
 
 def split_other_posts(page: str) -> tuple[str, int]:
     """The page with its lists of other posts cut out, and how many there were."""
-    spans = other_posts_spans(page)
+    text = page.replace("\r\n", "\n").replace("\r", "\n")
+    spans = other_posts_spans(text)
     kept, last = [], 0
     for start, end in spans:
-        kept.append(page[last:start])
-        last = end
-    kept.append(page[last:])
+        if start >= last:       # a list inside a list goes with the one around it
+            kept.append(text[last:start])
+            last = end
+    kept.append(text[last:])
     return "".join(kept), len(spans)
 
 
@@ -712,9 +765,11 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
                 raise BuildError(f"{source}: {file} would be blocked by the content policy: {'; '.join(check.problems)}")
             if check.leaves:
                 raise BuildError(f"{source}: {file} would send the reader elsewhere by itself: {'; '.join(check.leaves)}")
-            if "post" in values and (lists := len(other_posts_spans(text))) != 1:
+            if "post" in values and (counts := list_counts(text)) != {1}:
+                lists = min(counts - {1}) if counts - {1} else 1
                 raise BuildError(f"{source}: {file} has {lists} lists of other posts, and the template writes exactly one. "
-                                 'A post must not hold a <nav class="after"> element of its own.')
+                                 'A post must not hold a <nav class="after"> element of its own, or open anything that is not closed '
+                                 "(a comment, a noscript) before the list.")
         rendered[file] = text
         written[values.get("path") or "/" + file] = out / file
 

@@ -577,6 +577,8 @@ def test_headers_file_sets_the_policy_for_every_address():
         "img-src": "'self' data:",
         "connect-src": "'self' https://cloudflareinsights.com",
         "frame-ancestors": "'none'",
+        "form-action": "'none'",     # these two do not fall back to default-src
+        "base-uri": "'none'",
     }
     assert "unsafe-inline" not in headers["Content-Security-Policy"]
 
