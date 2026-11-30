@@ -38,6 +38,8 @@ from html5lib.constants import tokenTypes
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from PIL import Image, ImageDraw, ImageFont
 
+import charts
+
 ROOT = Path(__file__).resolve().parent
 SITE_URL = "https://konradodell.com"
 
@@ -279,11 +281,8 @@ def load_home(content: Path) -> dict:
             if "html" in note:
                 check_fields(path, note, {"html"})
             else:
-                check_fields(path, note, {"lead", "text"}, {"step", "text_after"})
-                if ("step" in note) != ("text_after" in note):
-                    raise BuildError(f"{path}: {item['name']}: step and text_after go together")
-            for name in ("html", "step"):
-                note.setdefault(name, None)
+                check_fields(path, note, {"lead", "text"})
+            note.setdefault("html", None)
         if "figures" in item:
             check_fields(path, item["figures"], {"lead", "caption", "columns", "rows"})
         for name in ("url", "figures"):
@@ -732,6 +731,7 @@ def build(content: Path = ROOT / "content", out: Path = ROOT / "dist",
           templates: Path = ROOT / "templates", static: Path = ROOT / "static") -> dict[str, Path]:
     """Build the site. Returns {address: file written} for everything the build itself makes."""
     home = load_home(content)
+    charts.attach(home, content, static, BuildError)   # each Work entry gets its charts from content/charts/
     posts = load_posts(content, static)
     explainer = load_page(content / "bridge-2.md")
     konrad = [p for p in posts if p.author == "konrad"]

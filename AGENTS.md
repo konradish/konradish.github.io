@@ -12,7 +12,7 @@ npx wrangler@4.169.1 dev     # preview dist/ at http://localhost:8787
 
 ## Where content lives
 
-`content/posts/<slug>.md` holds one record per post. `content/home.yaml` holds the home page words. `content/bridge-2.md` is the Bridge-2 explainer. Layout is in `templates/`, and `static/` is copied to `dist/` as it is.
+`content/posts/<slug>.md` holds one record per post. `content/home.yaml` holds the home page words. `content/bridge-2.md` is the Bridge-2 explainer. `content/charts/` holds the numbers behind the home page charts; `tools/chart_data.py` writes it, so do not edit it by hand. Layout is in `templates/`, and `static/` is copied to `dist/` as it is.
 
 ## Rules
 

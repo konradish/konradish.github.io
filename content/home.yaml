@@ -43,13 +43,13 @@ work:
       and ran a 125B model on the 8 GB card."
     notes:
       - lead: "The part that mattered:"
-        text: one batch-size setting took prompt reading
-        # one result set out of the sentence so the two numbers line up: four cells a row
-        step:
-          - [from, about, "450", ""]
-          - [to, about, "1,090", tokens/s]
-        text_after: "with no loss in writing speed, and an f16 KV cache beat q8_0 by 20% at 64K context.
-          The usual knobs (CPU governor, thread count) did nothing"
+        text: "raising the micro-batch size from the default 512 to 2048 took prompt reading
+          from 445 to 1,087 tokens/s, with no change in writing speed from an empty context.
+          With a 64K context already filled, an f16 KV cache wrote about 20% faster than q8_0
+          (38.1 against about 31 tokens/s). The usual knobs (CPU governor, thread count)
+          did almost nothing"
+    # The chart under that sentence is not typed here. It is content/charts/local-llm-benchmarks.yaml,
+    # which tools/chart_data.py writes from the benchmark repository. The gate holds the table below to it too.
     figures:
       lead: "The numbers:"
       caption: "on the 8 GB card, tokens/s"

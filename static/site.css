@@ -193,9 +193,6 @@ h2+.work,h2+.list{margin-top:.9rem}
 .figs th,.figs td{font-weight:var(--w);text-align:left;padding:0;vertical-align:baseline}
 .figs tbody td,.figs thead th{text-align:right;padding-left:1.1em;width:1%;white-space:nowrap}
 .figs thead th{color:var(--soft)}
-/* one result, set out of his sentence so the two numbers line up */
-.step{display:grid;grid-template-columns:repeat(4,max-content);gap:0 .45em;margin:.3rem 0 .3rem 1.25em;font-size:1rem;line-height:1.45;font-variant-numeric:tabular-nums lining-nums}
-.step>:nth-child(4n+1),.step>:nth-child(4n+3){text-align:right}
 .earlier{margin-top:1.5rem}
 
 .foot{border-top:1px solid var(--rule);padding-block:1.1rem 1.6rem;font-size:.84rem;color:var(--soft)}
@@ -216,3 +213,18 @@ h2+.work,h2+.list{margin-top:.9rem}
   .prose blockquote{margin-left:calc(-1rem - 2px)}
 }
 @media print{.nav,.skip,.after{display:none}}
+
+/* Charts under a Work entry: content/charts/, charts.py, templates/_chart.html.
+   No box and no grid. A caption in his words, set back in the soft tone; one label and one
+   value to a mark, in the face and the ink of the notes around it. The drawing is not scaled:
+   its text is the notes' text at every width and text size, and a narrower column only shortens
+   the bars. It grows no wider than the text column of a 390 px phone. */
+.chart{margin:.75rem 0 0;font-size:.889rem;line-height:1.5}
+.chart+.figs{margin-top:.75rem}
+.chart figcaption{color:var(--soft);text-wrap:pretty;max-width:22.375em}
+.chart a{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.2em;padding:.5rem .6rem;margin-inline:-.6rem}
+.chart a:focus-visible{outline-offset:calc(-1px - .5rem)}  /* the padding is for a thumb; the ring stays round the word, clear of the caption and the first bar */
+.chart>svg{display:block;width:100%;max-width:22.375em;margin-top:.3rem;overflow:visible}
+.chart text{fill:currentColor;font-variant-numeric:tabular-nums lining-nums}
+.chart rect{fill:var(--soft)}
+@media (forced-colors:active){.chart rect{fill:CanvasText}}

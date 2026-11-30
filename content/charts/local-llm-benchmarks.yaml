@@ -1,0 +1,40 @@
+# Written by tools/chart_data.py. Do not edit: change the recipe there and run it again.
+# Every value was read from the repository below at this commit. `source` is where:
+# the file, the line, the run's label, and the key or column on that line.
+# `printed` is the line of the write-up that prints the values rounded as the page prints them.
+# `words` are the phrases the captions and labels quote, each with the line it is on.
+# `table` is the run behind each cell of the numbers table in content/home.yaml.
+# `seal` is a digest of the rest. The build stops when the file no longer matches it.
+work: Local LLM benchmarks
+repo: https://github.com/konradish/local-llm-benchmarks
+commit: cc15dd6a04ea50d4d281d40948f6a3e56da4edbb
+seal: ab21808cdc445c59617748af488f14a33d06ae7d1d01a89730d4aa4bba19cf8e
+charts:
+- id: prompt-reading
+  kind: bars
+  unit: tokens/s
+  decimals: 0
+  caption: "Prompt reading, tokens/s, by micro-batch. The\_35B model on the RTX\_2080\_8\_GB."
+  data: data/hydra-ledger.jsonl
+  rows:
+  - label: -ub 512
+    value: 444.61
+    source: {path: data/hydra-ledger.jsonl, line: 7, run: N33-ub512, key: 'result.pp4096[0]'}
+  - label: -ub 2048
+    value: 1086.91
+    source: {path: data/hydra-ledger.jsonl, line: 9, run: U-n33-ub2048, key: 'result.pp4096[0]'}
+  printed: {path: results/hydra-rtx2080-35b-a3b.md, line: 35}
+  words:
+  - {say: Prompt reading, path: README.md, line: 27}
+  - {say: tokens/s, path: README.md, line: 27}
+  - {say: micro-batch, path: README.md, line: 27}
+  - {say: The 35B model, path: README.md, line: 27}
+  - {say: "RTX\_2080\_8\_GB", path: README.md, line: 5}
+  - {say: '512', path: README.md, line: 27}
+  - {say: -ub 2048, path: README.md, line: 27}
+table:
+- {row: 35B model at 64K context, column: writes, value: 48.16, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.tg128[0]'}}
+- {row: 35B model at 64K context, column: reads, value: 1039.83, source: {path: data/hydra-ledger.jsonl, line: 22, run: C64-n36-ub2048-kvf16, key: 'result.pp4096[0]'}}
+- {row: 125B model, column: writes, value: 39.2, source: {path: data/strata-scoreboard.csv, line: 26, run: E4-fb-mp08-pf02, key: decode_tok_s}}
+- {row: 125B model, column: reads, value: 459.9, source: {path: data/strata-scoreboard.csv, line: 26, run: E4-fb-mp08-pf02, key: read_tok_s}}
+- {row: highest quant that fits (Q8_0), column: writes, value: 33.79, source: {path: data/hydra-ledger.jsonl, line: 37, run: C64-Q80-n38, key: 'result.tg128[0]'}}

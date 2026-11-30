@@ -1,0 +1,23 @@
+{#- One chart from content/charts/. charts.py checked the numbers and worked out where each mark
+    goes; this file is only the markup. The picture is one image to a screen reader. Its title is
+    the caption and its description gives every label with its value. It is named by the
+    description alone: the caption is read just before it, as the figure's caption, and a name
+    that began with the caption made a reader hear it twice. Lengths are in em of the text and
+    in percent of the width, so the drawing has no scale: see bars() in charts.py. -#}
+{%- macro chart(c) -%}
+<figure class="chart">
+          <figcaption>{{ c.caption }} <a href="{{ c.data_url }}">Data</a></figcaption>
+          <svg height="{{ c.height }}" role="img" aria-labelledby="{{ c.id }}-d">
+            <title id="{{ c.id }}-t">{{ c.caption }}</title>
+            <desc id="{{ c.id }}-d">{{ c.described }}</desc>
+{%- if c.kind == 'bars' %}
+{%- for mark in c.marks %}
+            <text y="{{ mark.baseline }}">{{ mark.label }}</text><text x="{{ mark.share }}" dx="{{ mark.value_dx }}" y="{{ mark.baseline }}">{{ mark.value }}</text>
+{%- endfor %}
+            <svg x="{{ c.start }}">
+{%- for mark in c.marks %}<rect x="{{ mark.bar_x }}" y="{{ mark.bar_y }}" width="{{ mark.share }}" height="{{ c.bar }}" rx="{{ c.end }}"/>
+{%- endfor %}</svg>
+{%- endif %}
+          </svg>
+        </figure>
+{%- endmacro -%}

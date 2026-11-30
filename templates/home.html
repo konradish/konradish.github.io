@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_lists.html" import month_list, dated_list %}
+{% from "_chart.html" import chart %}
 {% block main %}
 <main id="main">
   <div class="col top">
@@ -20,8 +21,10 @@
         <p class="n">
 {%- if note.html %}{{ note.html | safe }}
 {%- else %}<b>{{ note.lead }}</b> {{ note.text }}
-{%- if note.step %} <span class="step">{% for row in note.step %}{% for cell in row %}<span>{{ cell }}</span>{% endfor %}{% endfor %}</span> {{ note.text_after }}{% endif %}
 {%- endif %}</p>
+{%- endfor %}
+{%- for drawn in item.charts %}
+        {{ chart(drawn) }}
 {%- endfor %}
 {%- if item.figures %}
         <table class="figs">
