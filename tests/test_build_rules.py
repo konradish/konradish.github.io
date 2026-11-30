@@ -115,9 +115,14 @@ def test_updated_before_published_stops_the_build(content):
 @pytest.mark.parametrize("body,problem", [
     ('<p style="color:red">Words.</p>', "inline style attribute"),
     ("<style>p{color:red}</style>\n\n<p>Words.</p>", "<style> element"),
-    ("<script>alert(1)</script>\n\n<p>Words.</p>", "inline script"),
     ('<p onclick="go()">Words.</p>', "inline event handler onclick"),
     ('<p><a href="javascript:go()">Words.</a></p>', "javascript: address"),
+    ('<p><a href="java\tscript:go()">Words.</a></p>', "javascript: address"),
+    ('<p><a href=" \njavascript:go()">Words.</a></p>', "javascript: address"),
+    ('<svg><a xlink:href="javascript:go()"><text>Words.</text></a></svg>', "javascript: address"),
+    ('<p><a href="https://example.com/" ping="https://example.com/p">Words.</a></p>', "ping attribute on <a>"),
+    ('<table background="https://example.com/x.png"><tr><td>a</td></tr></table>', "loads https://example.com/x.png, and img-src"),
+    ('<svg><image href="https://example.com/x.png"/></svg>', "loads https://example.com/x.png, and img-src"),
 ])
 def test_what_the_content_policy_would_block_stops_the_build(content, body, problem):
     path = post(content, "a-post.md", GOOD, body)
@@ -130,9 +135,6 @@ def test_what_the_content_policy_would_block_stops_the_build(content, body, prob
     ('<p><img src="//example.com/x.png" alt=""></p>', "//example.com/x.png", "img-src"),
     ('<p><img src="/x.png" srcset="/x.png 1x, https://example.com/x2.png 2x" alt=""></p>', "https://example.com/x2.png", "img-src"),
     ('<p><img src="http://konradodell.com/x.png" alt=""></p>', "http://konradodell.com/x.png", "img-src"),
-    ('<script src="https://example.com/x.js"></script>\n\n<p>Words.</p>', "https://example.com/x.js", "script-src"),
-    ('<link rel="stylesheet" href="https://example.com/x.css">\n\n<p>Words.</p>', "https://example.com/x.css", "style-src allows only 'self'"),
-    ('<iframe src="https://example.com/" title="x"></iframe>', "https://example.com/", "frame-src allows only 'self'"),
     ('<video src="https://example.com/x.mp4"></video>', "https://example.com/x.mp4", "media-src allows only 'self'"),
 ])
 def test_a_file_from_a_host_the_policy_does_not_name_stops_the_build(content, body, address, directive):
@@ -147,7 +149,6 @@ def test_a_file_from_a_host_the_policy_does_not_name_stops_the_build(content, bo
     '<p><img src="a-post/x.png" alt=""></p>',
     '<p><img src="https://konradodell.com/favicon.svg" alt=""></p>',
     '<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></p>',
-    '<script src="https://static.cloudflareinsights.com/beacon.min.js"></script>\n\n<p>Words.</p>',
     '<p><a href="https://example.com/">A link to another site is not a fetch.</a></p>',
 ])
 def test_what_the_policy_allows_builds(content, body):
@@ -168,10 +169,65 @@ def test_the_build_reads_the_policy_from_the_headers_file(content, tmp_path):
         build.build(content=content, out=tmp_path / "out", static=static)
 
 
-def test_a_script_from_a_file_and_the_json_ld_block_are_allowed(content):
-    post(content, "a-post.md", GOOD, '<script src="/x.js"></script>\n\n<p>Words.</p>')
+@pytest.mark.parametrize("html,directive", [
+    ('<script src="https://example.com/x.js"></script>', "script-src"),
+    ('<link rel="stylesheet" href="https://example.com/x.css">', "style-src allows only 'self'"),
+    ('<iframe src="https://example.com/" title="x"></iframe>', "frame-src allows only 'self'"),
+])
+def test_a_page_that_loads_from_a_host_the_policy_does_not_name_is_caught_by_the_page_check(html, directive):
+    """The page check reads whole pages, the template's own head included, so it keeps the rules for the
+    elements that a post body may not hold at all."""
+    policy = build.content_policy(ROOT / "static")
+    assert any(directive in problem for problem in build.scan_page(html, policy).problems)
+
+
+JSON_LD = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","author":{"@type":"Person","name":"Konrad Odell"}}</script>'
+
+
+@pytest.mark.parametrize("body,element", [
+    (JSON_LD + "\n\n<p>Words.</p>", "script"),
+    ("<script>alert(1)</script>\n\n<p>Words.</p>", "script"),
+    ('<script src="/x.js"></script>\n\n<p>Words.</p>', "script"),
+    ('<script src="https://static.cloudflareinsights.com/beacon.min.js"></script>\n\n<p>Words.</p>', "script"),
+    ('<form action="https://example.com/steal" method="post"><input name="password" type="password"><button>Sign in</button></form>', "form"),
+    ('<p><input type="image" src="/favicon.svg" alt="x"></p>', "input"),
+    ('<p><button formaction="https://example.com/x">Go</button></p>', "button"),
+    ('<select><option>a</option></select>', "select"),
+    ('<textarea></textarea>', "textarea"),
+    ('<iframe src="/" title="x"></iframe>', "iframe"),
+    ('<iframe srcdoc="<script>alert(1)</script>" title="x"></iframe>', "iframe"),
+    ('<frameset><frame src="/"></frameset>', "frameset"),
+    ('<meta http-equiv="refresh" content="0; url=https://example.com/">\n\nWords.', "meta"),
+    ('<meta name="robots" content="noindex">\n\nWords.', "meta"),
+    ('<meta http-equiv="Content-Security-Policy" content="default-src *">\n\nWords.', "meta"),
+    ('<base href="https://example.com/">\n\nWords.', "base"),
+    ('<link rel="stylesheet" href="https://example.com/x.css">\n\nWords.', "link"),
+    ('<link rel="dns-prefetch" href="https://example.com/">\n\nWords.', "link"),
+])
+@pytest.mark.parametrize("front", [GOOD, ESSAY])
+def test_a_post_body_may_not_hold_a_script_a_frame_a_form_or_a_head_element(content, front, body, element):
+    """Only the template writes a script block, of any type; a form posts wherever it says, and the header
+    policy has no form-action. The reason names the file and the element."""
+    path = post(content, "a-post.md", front, body)
+    message = stops(content)
+    assert str(path) in message and f"the body has a <{element}> element" in message, message
+
+
+def test_a_script_in_a_post_body_is_refused_whatever_its_type_and_the_pages_own_json_ld_is_the_only_one(content):
+    post(content, "a-post.md", GOOD, "<p>Words.</p>")
     scripts = page(run(content), "a-post").find_all("script")
-    assert [(s.get("src"), s.get("type")) for s in scripts] == [(None, "application/ld+json"), ("/x.js", None)]
+    assert [(s.get("src"), s.get("type")) for s in scripts] == [(None, "application/ld+json")]
+    assert "Konrad Odell" in scripts[0].string and '"@type": "Person"' in scripts[0].string
+
+
+@pytest.mark.parametrize("body", [
+    "Some `<script>` and `<form>` in code, which Markdown writes as text.\n\n```html\n<form action=\"/x\"><input name=\"a\"></form>\n```\n",
+    "<!-- a comment that names <script> and <form> and <meta http-equiv=\"refresh\"> is only a comment -->\n\n<p>Words.</p>",
+    "A paragraph about the word script, and a form, and a button of words.",
+])
+def test_a_body_that_only_writes_about_those_elements_builds(content, body):
+    post(content, "a-post.md", GOOD, body)
+    assert (run(content) / "blog" / "a-post.html").is_file()
 
 
 @pytest.mark.parametrize("front", [GOOD, ESSAY])
@@ -267,10 +323,15 @@ def test_a_markdown_body_is_rendered(content):
     ('<p>Words.</p>\n<base target="_blank">', "<base> at line"),
 ])
 def test_a_page_that_would_send_the_reader_elsewhere_by_itself_stops_the_build(content, body, part):
-    """The content policy has no word for these two, and a browser obeys both inside a post body."""
-    path = post(content, "a-post.md", GOOD, body)
+    """The content policy has no word for these two, and a browser obeys both. A post body may not hold
+    either (it is refused earlier, as a head element); the page check keeps the rule for every other page,
+    the home page and the template's own head."""
+    assert any(part in leave for leave in build.scan_page(body).leaves)
+    post(content, "a-post.md", GOOD)
+    page_path = content / "bridge-2.md"
+    page_path.write_text(page_path.read_text() + "\n" + body + "\n")
     message = stops(content)
-    assert str(path) in message and "blog/a-post.html would send the reader elsewhere by itself" in message and part in message
+    assert str(page_path) in message and "the body has a" in message
 
 
 def test_a_comment_that_holds_the_markup_of_the_list_of_other_posts_builds(content):

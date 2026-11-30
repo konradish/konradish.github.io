@@ -10,7 +10,9 @@ slug) or when a built page carries something the Content-Security-Policy in
 static/_headers would block: an inline style, an inline script, or a picture,
 script, stylesheet or frame from a host the policy does not name. It also stops on
 the two things that policy lets through and that take a reader off the page with no
-click: a <base> element and a <meta http-equiv="refresh">.
+click: a <base> element and a <meta http-equiv="refresh">. And it stops on a post body (or the
+explainer) that holds a script of any type, a frame, a form or a form control, or a meta, link or
+base element: those are the template's, or are things the policy does not stop.
 """
 
 from __future__ import annotations
@@ -211,6 +213,8 @@ def load_post(path: Path, static: Path) -> Post:
         if not (static / "blog" / slug / hero).is_file():
             raise BuildError(f"{path}: hero image not found at static/blog/{slug}/{hero}")
     html = render_markdown(body, text_field(path, "title", front["title"]))
+    if problems := body_problems(html):
+        raise BuildError(f"{path}: {'; '.join(problems)}")
     tables = front.get("tables")
     if tables is not None:
         if not isinstance(tables, str) or tables not in TABLE_LAYOUTS:
@@ -280,7 +284,10 @@ def load_home(content: Path) -> dict:
 def load_page(path: Path) -> dict:
     front, body = split_front_matter(path)
     check_fields(path, front, PAGE_FIELDS)
-    return {**front, "html": render_markdown(body)}
+    html = render_markdown(body)
+    if problems := body_problems(html):
+        raise BuildError(f"{path}: {'; '.join(problems)}")
+    return {**front, "html": html}
 
 
 # ---------------------------------------------------------------- what a page may not contain
@@ -302,12 +309,16 @@ def content_policy(static: Path) -> dict[str, list[str]]:
 # A directive the policy leaves out falls back to default-src.
 FETCHES = {
     ("img", "src"): "img-src", ("img", "srcset"): "img-src", ("source", "srcset"): "img-src",
+    ("image", "href"): "img-src", ("image", "xlink:href"): "img-src", ("input", "src"): "img-src",
     ("video", "poster"): "img-src", ("script", "src"): "script-src",
     ("source", "src"): "media-src", ("video", "src"): "media-src", ("audio", "src"): "media-src",
     ("track", "src"): "media-src", ("iframe", "src"): "frame-src", ("frame", "src"): "frame-src",
     ("embed", "src"): "object-src", ("object", "data"): "object-src",
 }
 LINK_FETCHES = {"stylesheet": "style-src", "icon": "img-src"}
+# Attributes that run script when they hold a javascript: address, and the one that old pages use to
+# draw a picture behind any element.
+ADDRESS_ATTRIBUTES = {"href", "src", "action", "formaction", "xlink:href", "data", "poster", "background"}
 
 
 def allowed(address: str, sources: list[str]) -> bool:
@@ -335,6 +346,8 @@ class PageCheck(HTMLParser):
     def fetched(self, tag: str, attrs: dict) -> list[tuple[str, str]]:
         """(directive, address) for everything this tag makes the browser fetch."""
         found = []
+        if attrs.get("background"):
+            found.append(("img-src", attrs["background"]))
         for (name, attr), directive in FETCHES.items():
             if name == tag and attrs.get(attr):
                 values = [attrs[attr]]
@@ -365,8 +378,11 @@ class PageCheck(HTMLParser):
         for name, value in attrs:
             if name.startswith("on"):
                 self.problems.append(f"inline event handler {name} on <{tag}> at {where}")
-            if name in ("href", "src", "action") and (value or "").strip().lower().startswith("javascript:"):
+            # a browser drops tabs, line breaks and spaces inside an address before it reads the scheme
+            if name in ADDRESS_ATTRIBUTES and re.sub(r"[\x00-\x20]", "", value or "").lower().startswith("javascript:"):
                 self.problems.append(f"javascript: address on <{tag}> at {where}")
+            if name == "ping":
+                self.problems.append(f"ping attribute on <{tag}> at {where} makes the browser send a request when the link is followed")
         if self.policy is not None:
             for directive, address in self.fetched(tag, a):
                 sources = self.policy.get(directive, self.policy.get("default-src", []))
@@ -386,6 +402,47 @@ def scan_page(html: str, policy: dict[str, list[str]] | None = None) -> PageChec
 
 def ids_in(html: str) -> set[str]:
     return scan_page(html).ids
+
+
+# What a post's own text may not hold, with the reason. A post body goes into the page's <main>; the
+# head, the scripts and every address the page may use are the template's, and the header policy does not
+# stop everything on this list: a form posts wherever its action says (the policy has no form-action), a
+# meta or link element works from the body, and a script of any type is script.
+BODY_ELEMENTS = {
+    "script": "only the template writes a script block, JSON-LD included, so a post body holds none of any type",
+    "iframe": "a frame shows another page inside this one",
+    "frame": "a frame shows another page inside this one",
+    "frameset": "a frame shows another page inside this one",
+    "form": "a form sends what a reader types to the address it names",
+    **{control: "a form control is for a form, and a post has no form" for control in
+       ("input", "button", "select", "option", "optgroup", "textarea", "datalist", "output", "keygen")},
+    "meta": "meta, link and base belong to the head, which the template writes",
+    "link": "meta, link and base belong to the head, which the template writes",
+    "base": "meta, link and base belong to the head, which the template writes",
+}
+
+
+class BodyCheck(HTMLParser):
+    """Finds the elements a post body may not hold."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.problems: list[str] = []
+        self.seen: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in BODY_ELEMENTS and tag not in self.seen:
+            self.seen.add(tag)
+            self.problems.append(f"the body has a <{tag}> element (line {self.getpos()[0]} of the body): {BODY_ELEMENTS[tag]}")
+
+    handle_startendtag = handle_starttag
+
+
+def body_problems(html: str) -> list[str]:
+    check = BodyCheck()
+    check.feed(html)
+    check.close()
+    return check.problems
 
 
 class Lists(HTMLParser):
