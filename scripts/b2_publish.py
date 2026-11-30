@@ -67,6 +67,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +78,9 @@ from release import Door, Outcome, Parked, Refused, Settings, Source, sh  # noqa
 
 HOME = Path.home()
 AUTHOR = ("Bridge-2", "bridge-2@konradodell.com")
+# A file that was written in the last minute may be half written, and a half essay would be published as the essay and
+# the whole one dropped over it as a revision. It is read on a later run. Cron runs every fifteen minutes.
+SETTLE = 60
 
 
 def commit_message(source: Source, new: bool) -> str:
@@ -95,6 +99,7 @@ class Folders:
     published: Path
     rejected: Path
     lock: Path
+    settle: float       # seconds a drop must have gone unwritten before it is read: the agent may be writing it now
 
     @classmethod
     def real(cls, env: dict[str, str] | None = None) -> "Folders":
@@ -106,6 +111,7 @@ class Folders:
             published=Path(env.get("SITE_PUBLISH_PUBLISHED", inbox / "published")),
             rejected=Path(env.get("SITE_PUBLISH_REJECTED", inbox / "rejected")),
             lock=Path(env.get("SITE_PUBLISH_LOCK", HOME / ".config/site-publish/.lock")),
+            settle=SETTLE,
         )
 
 
@@ -247,9 +253,29 @@ class Inbox:
         return any(path.parent == self.folders.inbox and path.name == name for path in (self.folders.published, self.folders.rejected))
 
     def names(self) -> list[str]:
-        """Every entry that ends in .md, of any kind and with any name, in name order."""
+        """Every entry that ends in .md in any case, of any kind and with any name, in name order. (A name in capitals is
+        refused with a reason, and is not left to sit in the inbox unseen.)"""
         with os.scandir(self.fd) as entries:
-            return sorted(entry.name for entry in entries if entry.name.endswith(".md"))
+            return sorted(entry.name for entry in entries if entry.name.lower().endswith(".md"))
+
+    def quiet_for(self, name: str) -> float:
+        """Seconds since this drop, or the picture folder that goes with it, was last written: the newest time of the entry,
+        and of the folder named for it and what that holds directly. A link is looked at, not followed."""
+        newest = os.stat(name, dir_fd=self.fd, follow_symlinks=False).st_mtime
+        folder = name[:-len(".md")] if name.lower().endswith(".md") else None
+        if folder and self.has_folder(folder):
+            try:
+                newest = max(newest, os.stat(folder, dir_fd=self.fd, follow_symlinks=False).st_mtime)
+                if stat.S_ISDIR(os.lstat(folder, dir_fd=self.fd).st_mode):
+                    handle = os.open(folder, DIR_FLAGS, dir_fd=self.fd)
+                    try:
+                        with os.scandir(handle) as inside:
+                            newest = max([newest, *(entry.stat(follow_symlinks=False).st_mtime for entry in inside)])
+                    finally:
+                        os.close(handle)
+            except OSError:
+                pass
+        return time.time() - newest
 
     def read(self, name: str, limit: int | None = None) -> bytes:
         data = rel.read_regular(name, dir_fd=self.fd, limit=limit)
@@ -546,6 +572,10 @@ def run(folders: Folders, settings: Settings, dry_run: bool) -> int:
             rc = 0
             for name in names:
                 try:
+                    quiet = inbox.quiet_for(name)
+                    if quiet < folders.settle:
+                        settings.log(f"WAIT {label(name)}: written {quiet:.0f} s ago, and may not be finished; it is read on a later run")
+                        continue
                     if not process(name, inbox, folders, settings, deny_terms, dry_run):
                         rc = 1
                 except Parked as parked:

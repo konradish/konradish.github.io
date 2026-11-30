@@ -92,7 +92,7 @@ class Run:
         inbox.mkdir()
         shutil.copy(source, inbox / source.name)
         self.folders = b2_publish.Folders(inbox=inbox, published=inbox / "published", rejected=inbox / "rejected",
-                                          lock=folder / "lock")
+                                          lock=folder / "lock", settle=0)
         deny = folder / "deny-terms.txt"
         # one made-up term that no essay holds: a list with no term parks the run. The real list is counted against separately.
         deny.write_text("# made up, for this proof only\nzz-proof-placeholder-term\n")

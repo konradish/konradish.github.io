@@ -195,6 +195,7 @@ def test_the_real_settings_come_from_the_environment(tmp_path):
     assert real.deny_file == home / ".config/site-publish/deny-terms.txt"
     assert real_folders.inbox == home / "bridge-container/home/output/publish"
     assert real_folders.lock == home / ".config/site-publish/.lock"
+    assert real_folders.settle == b2_publish.SETTLE == 60
     assert (real.push, real.wait_live, real.gate, real.gitleaks) == (rel.git_push, rel.wait_until_live, rel.run_gate, rel.gitleaks_scan)
 
 

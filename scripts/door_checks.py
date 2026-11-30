@@ -16,6 +16,7 @@ from __future__ import annotations
 import atexit
 import dataclasses
 import datetime as dt
+import os
 import random
 import re
 import shutil
@@ -24,6 +25,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 from typing import Callable
@@ -136,7 +138,7 @@ class Scratch:
         self.inbox = self.folder / "inbox"
         self.inbox.mkdir()
         self.folders = b2_publish.Folders(inbox=self.inbox, published=self.inbox / "published",
-                                          rejected=self.inbox / "rejected", lock=self.folder / "lock")
+                                          rejected=self.inbox / "rejected", lock=self.folder / "lock", settle=0)
         deny = self.folder / "deny-terms.txt"
         deny.write_text("# made up\n" + "\n".join(DENY) + "\n")
         self.said: list[str] = []          # what the chat would have been sent
@@ -1291,6 +1293,35 @@ def a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once(make) 
         assert (s.folders.rejected / f"{name}.md").is_file() and (s.folders.rejected / name).is_dir(), name
 
 
+def a_drop_that_is_still_being_written_is_read_on_a_later_run(make) -> None:
+    """A file written in the last minute may be half written. It was read as it was and published as the essay; the whole
+    file dropped over it was then a revision. It waits, with a line in the log, and is read once it has been quiet."""
+    s = make()
+    s.folders.settle = 60
+    path = s.drop("a-new-essay.md")
+    (s.inbox / "second-essay").mkdir()
+    (s.inbox / "second-essay" / "hero.png").write_bytes((ROOT / "static/assets/favicon/favicon-32.png").read_bytes())
+    second = s.drop("second-essay.md", front="hero: hero.png\n")
+    old = time.time() - 600
+    os.utime(second, (old, old))                                   # the file is old; its pictures were written a moment ago
+    os.utime(s.inbox / "second-essay", (old, old))
+    same(s.run(), 0, "exit code")
+    same(s.commits(), 1, "commits on master")
+    same(sorted(s.inbox_files()), ["a-new-essay.md", "second-essay.md"], "both wait")
+    same(len(s.log_has("WAIT")), 2, "WAIT lines")
+    assert "written 0 s ago" in s.log_has("WAIT a-new-essay.md")[0], s.logged
+    os.utime(path, (old, old))
+    os.utime(s.inbox / "second-essay" / "hero.png", (old, old))
+    same(s.run(), 0, "exit code once they have been quiet")
+    same(s.commits(), 3, "commits on master")
+    # a name in capitals is refused with a reason, not left in the inbox unseen
+    s.folders.settle = 0
+    (s.inbox / "Notes.MD").write_text("not a post\n")
+    s.run()
+    assert "a drop is named <slug>.md" in s.reasons("Notes.MD"), s.rejected_names()
+    same(s.inbox_files(), [], "files left in the inbox")
+
+
 def odd_file_names_are_moved_aside_and_nothing_else_moves(make) -> None:
     """Only a name of lowercase letters, digits and hyphens, 3 to 81 long, then .md, is read as a drop. Any
     other name is moved to rejected/ under a name the door chooses, with a reason, and no folder of the
@@ -2029,6 +2060,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
     a_refused_drop_does_not_take_the_picture_folder_of_another_drop,
     a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once,
+    a_drop_that_is_still_being_written_is_read_on_a_later_run,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,
