@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -41,6 +42,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+import zlib
 from urllib.parse import unquote
 from collections import Counter
 from dataclasses import dataclass, field
@@ -279,6 +281,72 @@ def has_term(text: str, term: str) -> bool:
             return True
         start = text.find(term, start + 1)
     return False
+
+
+# --- a picture is read as bytes ---------------------------------------------------------------------------------------
+# A name can sit in a picture's metadata: a text chunk of a PNG, the comment of a JPEG or GIF, a WebP's EXIF. The text
+# rule (a whole word, with no letter next to it) does not fit bytes: the four bytes after a PNG chunk are its checksum,
+# a letter or a digit about half the time, so a name at the end of a chunk was found in only 92 of 200 pictures.
+# A name of five letters or more is a match wherever its bytes are, and chance puts one in the pixels of a picture
+# about once in a hundred thousand. A shorter name could not be told from noise that way (a three-letter one turns up in a
+# picture of a hundred kilobytes every few dozen), so it must still stand free of letters, or at the edge of a PNG chunk.
+SHORT_NAME = 5
+BYTE_GAP = rb"[\x00-\x20_.\-/\\]{1,3}"
+MAX_INFLATED = 1 << 20
+
+
+def png_metadata(data: bytes) -> tuple[set[int], list[bytes]]:
+    """What a PNG says about itself: the offsets where a chunk's data starts or ends (a name that ends there is
+    a whole word, whatever the checksum that follows), and the text read out of each compressed text chunk."""
+    edges: set[int] = set()
+    texts: list[bytes] = []
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return edges, texts
+    at = 8
+    while at + 8 <= len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        start, end = at + 8, at + 8 + size
+        if end > len(data):
+            break
+        edges |= {start, end}
+        body = data[start:end]
+        packed = {b"zTXt": body.split(b"\0", 1)[1][1:] if b"\0" in body else b"",
+                  b"iCCP": body.split(b"\0", 1)[1][1:] if b"\0" in body else b"",
+                  b"iTXt": body.split(b"\0", 4)[4] if body.count(b"\0") >= 4 else b""}.get(kind)
+        if packed:
+            try:
+                texts.append(zlib.decompressobj().decompress(packed, MAX_INFLATED))
+            except zlib.error:
+                pass
+        at = end + 4
+    return edges, texts
+
+
+def deny_hits_in_bytes(data: bytes, deny_terms: list[str]) -> list[str]:
+    """The deny-list terms in the bytes of a file that is not text (a picture), each once, as the list has them:
+    as ASCII or UTF-8 or UTF-16 either way round, in one case, with a space, a dot, a hyphen, an underscore, a slash or a
+    zero byte between the words of a name. The text of a compressed PNG chunk is read as well."""
+    edges, inflated = png_metadata(data)
+
+    def free(buffer: bytes, start: int, end: int, ends: set[int]) -> bool:
+        """The match has no letter or digit next to it, or it begins or ends where a chunk does."""
+        before = start == 0 or start in ends or not chr(buffer[start - 1]).isalnum()
+        after = end == len(buffer) or end in ends or not chr(buffer[end]).isalnum()
+        return before and after
+
+    found = []
+    for term in deny_terms:
+        words = " ".join(tidy(term).casefold().split()).split(" ")
+        if not words[0]:
+            continue
+        patterns = [re.compile(BYTE_GAP.join(re.escape(word.encode("utf-8")) for word in words), re.I)]
+        patterns += [re.compile(re.escape(" ".join(words).encode(encoding)), re.I) for encoding in ("utf-16le", "utf-16be")]
+        short = len("".join(words)) < SHORT_NAME
+        if any(not short or free(data, m.start(), m.end(), edges) for pattern in patterns for m in pattern.finditer(data)) \
+                or any(not short or free(text, m.start(), m.end(), set()) for text in inflated
+                       for pattern in patterns for m in pattern.finditer(text)):
+            found.append(term)
+    return found
 
 
 def pii_scan(text: str, deny_terms: list[str], label: str) -> list[str]:
@@ -964,7 +1032,7 @@ def scan_committed(tree: Path, files: list[str], deny_terms: list[str] | None, i
             text = data.decode("utf-8")
             reasons += pii_scan("\n".join(line for line in text.splitlines() if line.strip() not in known), deny_terms, name)
         except UnicodeDecodeError:
-            reasons += [f"{name}: deny-term -> {term!r}" for term in deny_hits([data.decode("latin-1")], deny_terms)]
+            reasons += [f"{name}: deny-term -> {term!r}" for term in deny_hits_in_bytes(data, deny_terms)]
     return reasons
 
 

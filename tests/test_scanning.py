@@ -137,3 +137,59 @@ def test_a_hostile_text_of_the_size_a_drop_may_have_is_scanned_in_seconds(shape)
     rel.pii_scan(text, DENY, "x")
     rel.cut_at_boundary(text)
     assert time.monotonic() - started < 15.0, f"{shape!r} repeated to 100,000 bytes took {time.monotonic() - started:.1f} seconds"
+
+
+# --- a picture is read as bytes -------------------------------------------------------------------------------------
+
+import random  # noqa: E402
+import struct  # noqa: E402
+import zlib  # noqa: E402
+
+
+def chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
+def png_with(kind: bytes, data: bytes) -> bytes:
+    header = chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+    pixels = chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+    return b"\x89PNG\r\n\x1a\n" + header + chunk(kind, data) + pixels + chunk(b"IEND", b"")
+
+
+def test_a_term_at_the_end_of_a_picture_text_chunk_is_found_whatever_byte_follows_it():
+    """The four bytes after a chunk are its checksum, which are a letter or a digit about half the time. A term that
+    must have a non-letter next to it was found in 92 of 200 pictures and missed in 108."""
+    for number in range(200):
+        picture = png_with(b"tEXt", f"Comment{number}\0lives at Plantedname".encode())
+        assert rel.deny_hits_in_bytes(picture, DENY) == ["Plantedname"], number
+    for number in range(200):   # a short name: at the end of a chunk, where the checksum follows, it is still a word
+        assert rel.deny_hits_in_bytes(png_with(b"tEXt", f"Comment{number}\0Abc".encode()), ["Abc"]) == ["Abc"], number
+
+
+@pytest.mark.parametrize("made", [
+    lambda: png_with(b"tEXt", b"Comment\0Plantedname"),
+    lambda: png_with(b"tEXt", b"Comment\0plantedname"),
+    lambda: png_with(b"tEXt", b"Comment\0PLANTEDNAME and more"),
+    lambda: png_with(b"zTXt", b"Comment\0\0" + zlib.compress(b"it names Plantedname")),
+    lambda: png_with(b"iTXt", b"Comment\0\1\0\0\0" + zlib.compress("it names Plantedname".encode())),
+    lambda: png_with(b"tEXt", b"Comment\0" + "Plantedname".encode("utf-16le")),
+    lambda: png_with(b"tEXt", b"Comment\0" + "Plantedname".encode("utf-16be")),
+    lambda: png_with(b"tEXt", b"Comment\0xPlantednamex"),
+    lambda: b"\xff\xd8\xff\xfe\x00\x10Plantedname\xff\xd9",
+    lambda: b"GIF89a\x01\x00\x01\x00\x00\x00\x00!\xfe\x0bPlantedname\x00;",
+    lambda: b"\x00\x01\x02Planted_Twoword\xfe\xff",
+    lambda: b"\x00\x01\x02Planted\0Twoword\xfe\xff",
+    lambda: b"RIFF\x00\x00\x00\x00WEBPEXIF\x0b\x00\x00\x00Planted Twoword\x00",
+])
+def test_a_term_in_the_bytes_of_a_picture_is_found(made):
+    assert rel.deny_hits_in_bytes(made(), DENY), made()
+
+
+def test_a_picture_with_no_term_in_it_is_not_stopped():
+    """Compressed pixels are random bytes. A term of five letters or more does not turn up in them by chance in any
+    picture a post could hold (the chance for one picture is about a hundred-thousandth)."""
+    noise = random.Random(7).randbytes(1_000_000)
+    assert rel.deny_hits_in_bytes(noise, DENY) == []
+    assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Software\0matplotlib version 3.9"), DENY) == []
+    assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Comment\0Plantednamesake of a longer word"), ["Abc"]) == []
+    assert rel.deny_hits_in_bytes(png_with(b"tEXt", b"Comment\0Abcdef"), ["Abc"]) == []

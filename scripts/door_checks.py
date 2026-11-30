@@ -20,9 +20,11 @@ import random
 import re
 import shutil
 import string
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Callable
 
@@ -629,6 +631,13 @@ def the_new_essays_own_text_is_caught_in_every_built_file_it_is_in(make) -> None
         same(s.commits(), 1, "commits on master")
 
 
+def png_with_text(png: bytes, text: bytes) -> bytes:
+    """A picture with one more text chunk, before its end: where a plotting tool or a camera leaves its notes."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return png[:-12] + chunk(b"tEXt", text) + png[-12:]
+
+
 def what_is_committed_is_scanned_as_written(make) -> None:
     """The commit holds the record, the picture folder and, for Konrad Odell's door, one more line. Each of those
     is scanned as it will be committed: the record's text (a tag reaches no page, so only this scan sees it), every
@@ -653,6 +662,10 @@ def what_is_committed_is_scanned_as_written(make) -> None:
     (s.inbox / "binary").mkdir()
     (s.inbox / "binary" / "notes.png").write_bytes(b"Plantedname lives here \xff\xfe" + png)
     s.drop("binary.md")
+    (s.inbox / "metadata").mkdir()     # a name at the end of a text chunk, where a checksum of any letter or digit follows
+    for number in range(12):
+        (s.inbox / "metadata" / f"chart-{number}.png").write_bytes(png_with_text(png, f"Comment{number}\0drawn for Plantedname".encode()))
+    s.drop("metadata.md")
     (s.inbox / "all-clean").mkdir()
     (s.inbox / "all-clean" / "chart-one.png").write_bytes(png)
     s.drop("all-clean.md", front='tags: ["a tag", "another tag"]\nhero: chart-one.png\n')
@@ -664,7 +677,9 @@ def what_is_committed_is_scanned_as_written(make) -> None:
     assert "static/blog/picture-name/plantedname.png (file name): deny-term -> 'Plantedname'" in s.reasons("picture-name.md")
     assert "static/blog/folder-name/planted-twoword/x.png (file name): deny-term -> 'Planted Twoword'" in s.reasons("folder-name.md")
     assert "static/blog/binary/notes.png: deny-term -> 'Plantedname'" in s.reasons("binary.md"), s.reasons("binary.md")
-    for name in ("tag-deny", "tag-token", "tag-phone", "tag-email", "tag-path", "tag-lan", "picture-name", "folder-name", "binary"):
+    for number in range(12):
+        assert f"static/blog/metadata/chart-{number}.png: deny-term -> 'Plantedname'" in s.reasons("metadata.md"), (number, s.reasons("metadata.md"))
+    for name in ("tag-deny", "tag-token", "tag-phone", "tag-email", "tag-path", "tag-lan", "picture-name", "folder-name", "binary", "metadata"):
         assert s.on_master(f"content/posts/{name}.md") is None, f"{name} reached master"
     assert s.on_master("content/posts/all-clean.md") is not None and s.reasons("all-clean.md") == "", s.reasons("all-clean.md")
     same(s.last_commit()[1], ["content/posts/all-clean.md", "static/blog/all-clean/chart-one.png"], "the one clean commit")
