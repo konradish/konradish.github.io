@@ -526,6 +526,94 @@ def deny_term_in_an_old_page_does_not_block(make) -> None:
     assert whole == ["blog/old-essay.html: deny-term -> 'Plantedname'"], whole
 
 
+def a_deny_term_in_the_title_of_a_listed_essay_does_not_block_a_clean_one(make) -> None:
+    """A new essay's page lists the titles of the essays before it. A term that is already in one of those titles
+    (it was added to the list after that essay went out) is not what the new essay adds, and does not stop it."""
+    s = make()
+    old = s.on_master("content/posts/second-essay.md")
+    s.change_master({"content/posts/second-essay.md": old.replace('title: "A Second Essay"', 'title: "A Second Essay on Plantedname"')})
+    s.drop("a-clean-one.md")
+    same(s.run(), 0, f"exit code ({s.reasons('a-clean-one.md')})")
+    same(s.reasons("a-clean-one.md"), "", "reasons")
+    assert "Plantedname" in s.on_master("content/posts/second-essay.md")
+    with tempfile.TemporaryDirectory(dir=s.folder) as tmp:   # control: the new page does carry the term, in its list
+        rel.export(s.origin, "master", Path(tmp) / "tree")
+        rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+        assert "Plantedname" in (Path(tmp) / "dist/blog/a-clean-one.html").read_text(), "the check proves nothing"
+
+
+def text_the_site_already_has_is_not_what_an_essay_adds(make) -> None:
+    """A line of the new page that the first build already has, anywhere, is published text repeated, and does not
+    stop the essay. A term of the essay's own, on a line of its own, does."""
+    s = make()
+    b2_publish.ensure_site_checkout(s.settings)
+    line = "<p>An essay from before the publisher. It names Plantedname.</p>"
+    assert line in s.on_master("content/posts/old-essay.md"), "the old essay no longer has the line the check repeats"
+
+    def attempt(slug: str, body: str):
+        source = rel.Source(name=slug, slug=slug, title="Another One", excerpt="e", tags=[], date=dt.date(2026, 11, 29), hero=None, body=body)
+        return rel.release(source, b2_publish.DOOR, s.settings)
+
+    same(attempt("repeats-a-line", line + "\n").kind, "published", "a page that only repeats published text")
+    try:
+        attempt("repeats-and-adds", line + "\n\nIt also names Planted Twoword.\n")
+    except rel.Refused as refused:
+        got = refused.reasons
+    else:
+        raise AssertionError("an essay with a term of its own was published")
+    assert got == ["blog/repeats-and-adds.html: deny-term -> 'Planted Twoword'",
+                   "content/posts/repeats-and-adds.md: deny-term -> 'Planted Twoword'"], got
+
+
+def the_new_essays_own_text_is_caught_in_every_built_file_it_is_in(make) -> None:
+    """The title, the excerpt, a link title, alt text, a picture's name and the body of the new essay are scanned
+    wherever the build puts them: its page, the lists, the feed and the other essays' lists. For each, every built
+    file that holds the term is named in the reasons. (The release is called without the door's own scan of the
+    source, which would stop most of these first: this is the scan of what the build adds.)"""
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    carriers = {
+        "title": dict(title="About Plantedname"),
+        "excerpt": dict(excerpt="It concerns Plantedname."),
+        "body": dict(body="A paragraph that names Plantedname.\n"),
+        "alt-text": dict(body="![A chart of Plantedname](/blog/alt-text/chart.png)\n", picture="chart.png"),
+        "link-title": dict(body='[a page](https://example.com "Plantedname")\n'),
+        "picture-name": dict(body="![a chart](/blog/picture-name/plantedname.png)\n", picture="plantedname.png"),
+    }
+
+    def attempt(s, key: str, how: dict):
+        b2_publish.ensure_site_checkout(s.settings)
+        images = None
+        if "picture" in how:
+            images = s.folder / f"pictures-{key}"
+            images.mkdir(exist_ok=True)
+            (images / how["picture"]).write_bytes(png)
+        source = rel.Source(name=key, slug=key, title=how.get("title", "A New Essay"), excerpt=how.get("excerpt", "e"), tags=[],
+                            date=dt.date(2026, 11, 29), hero=None, body=how.get("body", "Words.\n"), images=images)
+        return rel.release(source, b2_publish.DOOR, s.settings)
+
+    for key, how in carriers.items():
+        open_site = make()
+        open_site.settings.deny_file.write_text("# nothing\n")
+        same(attempt(open_site, key, how).kind, "published", f"{key} with no deny list")
+        with tempfile.TemporaryDirectory(dir=open_site.folder) as tmp:   # what the build puts on the site, and where the term is
+            rel.export(open_site.origin, "master", Path(tmp) / "tree")
+            rel.build_tree(Path(tmp) / "tree", Path(tmp) / "dist")
+            holders = sorted(p.relative_to(Path(tmp) / "dist").as_posix() for p in (Path(tmp) / "dist").rglob("*")
+                             if p.is_file() and (b"plantedname" in p.read_bytes().lower() or "plantedname" in p.name.lower()))
+        holders = [name for name in holders if not name.startswith("blog/old-essay")]   # its own body names the term
+        assert len(holders) >= 1, f"{key}: the term is in no built file; the check proves nothing"
+        s = make()
+        try:
+            attempt(s, key, how)
+        except rel.Refused as refused:
+            reasons = refused.reasons
+        else:
+            raise AssertionError(f"{key}: published although it names a deny term")
+        missing = [name for name in holders if not any(line.startswith(name) for line in reasons)]
+        same(missing, [], f"{key}: built files that hold the term and are not named in the reasons (holders: {holders})")
+        same(s.commits(), 1, "commits on master")
+
+
 def what_is_committed_is_scanned_as_written(make) -> None:
     """The commit holds the record, the picture folder and, for Konrad Odell's door, one more line. Each of those
     is scanned as it will be committed: the record's text (a tag reaches no page, so only this scan sees it), every
@@ -1546,6 +1634,9 @@ BRIDGE_2_CHECKS: list[Callable] = [
     terms_and_data_are_found_as_a_reader_sees_them,
     deny_term_only_in_the_title_is_caught_in_the_lists,
     deny_term_in_an_old_page_does_not_block,
+    a_deny_term_in_the_title_of_a_listed_essay_does_not_block_a_clean_one,
+    text_the_site_already_has_is_not_what_an_essay_adds,
+    the_new_essays_own_text_is_caught_in_every_built_file_it_is_in,
     what_is_committed_is_scanned_as_written,
     a_page_outside_its_own_is_refused,
     a_new_essay_changes_only_its_own_files_and_the_lists,

@@ -690,12 +690,29 @@ def as_text(path: Path) -> str | None:
         return None
 
 
-def what_is_added(first: Path, second: Path, changes: Changes, into: Path) -> dict[str, str]:
-    """Exactly what the second build adds to the first: a new file whole, and the lines of a
-    changed file that the first build's copy does not have. Returned as text by file name, and
-    written under the same names into `into` for a scanner that reads files. A file that is
-    not text is copied whole and left out of the returned text."""
+def known_lines(*folders: Path) -> set[str]:
+    """Every line of every text file under these folders, each stripped. What a site already says."""
+    known: set[str] = set()
+    for folder in folders:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                text = as_text(path)
+                if text is not None:
+                    known.update(line.strip() for line in text.splitlines())
+    known.discard("")
+    return known
+
+
+def what_is_added(first: Path, second: Path, changes: Changes, into: Path, known: set[str] | None = None) -> dict[str, str]:
+    """What the second build adds to the first, which is what the post contributes and all that a scan
+    of the build should read. A new file is read whole, except that a line the first build already has
+    somewhere (`known`) is published text repeated, not added, and that the list of other posts at its
+    foot is left out: it names other posts, and a term in one of their titles is theirs. In a changed
+    file, the lines the first build's copy does not have. Returned as text by file name, and written
+    under the same names into `into` for a scanner that reads files. A file that is not text is copied
+    whole and left out of the returned text."""
     added: dict[str, str] = {}
+    known = known or set()
     for name in changes.added + changes.changed:
         target = into / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -713,6 +730,10 @@ def what_is_added(first: Path, second: Path, changes: Changes, into: Path) -> di
                 else:
                     lines.append(line)
             new = "\n".join(lines) + "\n"
+        else:
+            if name.endswith(".html"):
+                new = build.split_other_posts(new)[0]
+            new = "\n".join(line for line in new.splitlines() if line.strip() not in known) + "\n"
         target.write_text(new, encoding="utf-8")
         added[name] = new
     return added
@@ -752,14 +773,16 @@ def committed_files(tree: Path, files: list[str]) -> dict[str, Path]:
     return found
 
 
-def scan_committed(tree: Path, files: list[str], deny_terms: list[str] | None, into: Path) -> list[str]:
+def scan_committed(tree: Path, files: list[str], deny_terms: list[str] | None, into: Path, known: set[str] | None = None) -> list[str]:
     """What the commit would hold, scanned as it will be written. Each file is copied under its own
     name into `into`, for the scanner that reads files. With a deny list (a door that scans for
     personal data), each file's text and each path is read for personal data and the deny list: a
     tag reaches no built page, and a picture's name, or the name of a folder around it, is public
     in the repository and in the address of the picture. A file that is not text is read as bytes
-    for the deny list, because a name can sit in a picture's metadata."""
+    for the deny list, because a name can sit in a picture's metadata. A line of text that the site
+    already has (`known`) is published text repeated, and is not read again."""
     reasons: list[str] = []
+    known = known or set()
     for name, path in committed_files(tree, files).items():
         target = into / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -769,7 +792,8 @@ def scan_committed(tree: Path, files: list[str], deny_terms: list[str] | None, i
         reasons += pii_scan(name, deny_terms, f"{name} (file name)")
         data = path.read_bytes()
         try:
-            reasons += pii_scan(data.decode("utf-8"), deny_terms, name)
+            text = data.decode("utf-8")
+            reasons += pii_scan("\n".join(line for line in text.splitlines() if line.strip() not in known), deny_terms, name)
         except UnicodeDecodeError:
             reasons += [f"{name}: deny-term -> {term!r}" for term in deny_hits([data.decode("latin-1")], deny_terms)]
     return reasons
@@ -987,16 +1011,19 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
 
         # 5. what the post adds, and where
         added_files = work / "added"
-        added = what_is_added(dist_a, dist_b, changes, added_files)
+        known = known_lines(master / "content", dist_a)
+        added = what_is_added(dist_a, dist_b, changes, added_files, known)
         reasons = []
         deny_terms = load_deny_terms(settings.deny_file) if door.pii else None
         if door.pii:
             for name, text in added.items():
                 reasons += pii_scan(text, deny_terms, name)
+            for name in changes.added:
+                reasons += pii_scan(name, deny_terms, f"{name} (file name)")
         if changes.added or changes.changed:
             reasons += settings.gitleaks(added_files, "built")
         committed = work / "committed"
-        reasons += scan_committed(with_post, files, deny_terms, committed)
+        reasons += scan_committed(with_post, files, deny_terms, committed, known)
         reasons += settings.gitleaks(committed, "committed")
         outside = outside_its_own(changes, slug, dist_a, dist_b)
         if outside:
