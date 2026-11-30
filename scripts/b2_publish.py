@@ -440,15 +440,23 @@ def process(name: str, inbox: Inbox, folders: Folders, settings: Settings, deny_
                           f"{outcome.url} did not show it within {rel.LIVE_WAIT // 60} minutes, so it is not announced as {word}. "
                           "Leave the file where it is: the publisher looks again on its next run.")
             return
-        if pending.pop(outcome.slug, None) is not None:
-            rel.write_state(settings.state_file, state)
-        archived = inbox.archive(name, outcome.slug, "published")
+        # The page is live. Say so first, and write down that it was said, before anything that can fail (moving the
+        # source): a line said twice is better than one never said, and with the mark it is said once. The entry stays
+        # until the source has been moved, so a run that fails there is finished by the next.
+        entry = pending.get(outcome.slug)
+        if not (entry and entry.get("announced")):
+            how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
+            settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
+                          "Source moved to output/publish/published/.")
+            if entry is not None:
+                entry["announced"] = True
+                rel.write_state(settings.state_file, state)
         say(f"{word} {shown} -> {outcome.url}{note(outcome)}")
+        archived = inbox.archive(name, outcome.slug, "published")
         if archived is None:
             left_in_place(name, inbox, settings)
-        how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
-        settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
-                      "Source moved to output/publish/published/.")
+        if pending.pop(outcome.slug, None) is not None:
+            rel.write_state(settings.state_file, state)
 
     with tempfile.TemporaryDirectory(prefix="drop-") as hold:
         try:

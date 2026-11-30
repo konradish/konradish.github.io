@@ -1180,6 +1180,29 @@ def a_drop_rewritten_while_it_is_processed_is_not_archived_as_published(make) ->
     assert u.on_master("content/posts/clean-by-now.md") is not None
 
 
+def an_announcement_is_not_lost_when_the_source_cannot_be_archived(make) -> None:
+    """The essay is live once the push is seen. The chat line is said before the source is moved, and once: if the move
+    fails (the folder cannot be written), the next run moves the source and does not say it again. It used to be
+    forgotten before the move, so a failed move left an essay on the site that the chat never announced."""
+    s = make()
+    s.folders.published.mkdir()
+    s.folders.published.chmod(0o500)
+    try:
+        s.drop("a-new-essay.md")
+        same(s.run(), 1, "exit code with a published/ that cannot be written")
+        assert s.on_master("content/posts/a-new-essay.md") is not None, "the essay did not go out"
+        same(len(s.said), 1, "chat lines after the failed move")
+        assert s.said[0].startswith('[site-publisher] PUBLISHED "A New Essay"'), s.said
+        same(s.inbox_files(), ["a-new-essay.md"], "the source stays")
+        assert s.log_has("ERROR a-new-essay.md"), s.logged
+    finally:
+        s.folders.published.chmod(0o700)
+    same(s.run(), 0, "exit code once published/ can be written")
+    same(len(s.said), 1, "chat lines after the move: it is not said twice")
+    assert (s.folders.published / "a-new-essay.md").is_file() and s.inbox_files() == []
+    same(rel.read_state(s.settings.state_file).get("pending"), {}, "the pending entry")
+
+
 def the_publishers_folders_must_be_real_folders(make) -> None:
     """If the inbox or one of its two side folders is a symbolic link, the door does nothing through it:
     no file is read, moved or written, and Konrad is told once."""
@@ -1956,6 +1979,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     a_symbolic_link_is_never_read,
     a_picture_swapped_after_the_scan_is_not_published,
     a_drop_rewritten_while_it_is_processed_is_not_archived_as_published,
+    an_announcement_is_not_lost_when_the_source_cannot_be_archived,
     the_publishers_folders_must_be_real_folders,
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
