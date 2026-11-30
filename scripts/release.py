@@ -74,7 +74,7 @@ PII_PATTERNS = {
     "email": re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+\b"),
     "private-ipv4": re.compile(r"\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}(?:\.\d{1,3}){1,2}\b"),
     "tailscale-ipv4": re.compile(r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
-    "lan-host": re.compile(r"\b[\w-]+\.(?:lan|local|localhost)\b", re.I),
+    "lan-host": re.compile(r"\b[\w-]{1,100}\.(?:lan|local|localhost)\b", re.I),   # bounded: a name is at most 63 characters a label
     "street-address": re.compile(r"\b\d{2,5}\s+(?:[A-Z][a-z]+\s){1,3}(?:Ln|Lane|St|Street|Dr|Drive|Rd|Road|Ct|Court|Ave|Avenue|Blvd|Cir|Circle|Way|Trl|Trail)\b"),
     "home-path": re.compile(r"/home/[a-z][\w-]*/"),
     # vault-only tail leaking into a post (GH #4 shape): Obsidian wiki-links never belong on the site
@@ -175,10 +175,11 @@ def load_deny_terms(path: Path) -> list[str]:
 # A reader sees a page, not the bytes that make it. A term written with an entity, a soft hyphen, a
 # zero-width space, full-width letters, emphasis or an empty tag in the middle is on the page all the
 # same. So every text is scanned as written and again as a reader sees it, in more than one reading.
-COMMENT = re.compile(r"<!--(.*?)-->", re.S)
 TAG = re.compile(r"</?[A-Za-z][^<>]*>|<![^<>]*>|<\?[^<>]*>")
 ATTRIBUTE = re.compile(r"""[\w:.-]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
-MARKDOWN_LINK = re.compile(r"""!?\[([^\]\n]*)\]\(\s*([^)\s]*)(?:\s+(?:"([^"]*)"|'([^']*)'))?\s*\)""")
+# The gaps are bounded. A drop is read by an unattended publisher that holds the lock while it reads, and a pattern
+# that looks to the end of the text for each of ten thousand openings it never finds an end for takes minutes.
+MARKDOWN_LINK = re.compile(r"""!?\[([^\]\n]{0,300})\]\(\s*([^)\s]{0,500})(?:\s+(?:"([^"]{0,300})"|'([^']{0,300})'))?\s*\)""")
 EMPHASIS = re.compile(r"[*_~`\\]")
 SEPARATORS = re.compile(r"[-_./\\:]+")
 # Invisible characters that are not format characters (category Cf is removed whole): fillers and
@@ -186,6 +187,21 @@ SEPARATORS = re.compile(r"[-_./\\:]+")
 INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
 # The dashes and minus signs that compatibility folding leaves as they are, read as a hyphen.
 DASHES = {ord(ch): "-" for ch in "\u058a\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212\ufe58\ufe63"}
+
+
+def split_comments(text: str, gap: str) -> tuple[str, list[str]]:
+    """The text with each HTML comment replaced by `gap`, and what each comment held. A comment that is never
+    closed is left in the text as it is, so that what follows it is still read."""
+    out, held, at = [], [], 0
+    while (start := text.find("<!--", at)) != -1:
+        end = text.find("-->", start + 4)
+        if end == -1:
+            break
+        out += [text[at:start], gap]
+        held.append(text[start + 4:end])
+        at = end + 3
+    out.append(text[at:])
+    return "".join(out), held
 
 
 def unescaped(text: str) -> str:
@@ -209,7 +225,7 @@ def readings(text: str) -> list[str]:
     """The text as written, and as a reader sees it: markup out, joined with nothing (so a word split by
     a tag is whole) and again joined with a space (so two words kept apart by a tag stay two), and the
     strings the markup carries, each on its own: attribute values, link addresses and titles, comments."""
-    carried: list[str] = list(COMMENT.findall(text))
+    carried: list[str] = split_comments(text, "")[1]
     for tag in TAG.findall(text):
         carried += [next(part for part in match.groups() if part is not None) for match in ATTRIBUTE.finditer(tag)]
 
@@ -219,7 +235,7 @@ def readings(text: str) -> list[str]:
 
     out = [text]
     for gap in ("", " "):
-        seen = MARKDOWN_LINK.sub(link, TAG.sub(gap, COMMENT.sub(gap, text)))
+        seen = MARKDOWN_LINK.sub(link, TAG.sub(gap, split_comments(text, gap)[0]))
         out.append(tidy(seen))
     out += [tidy(piece) for piece in carried]
     return list(dict.fromkeys(piece for piece in out if piece.strip()))

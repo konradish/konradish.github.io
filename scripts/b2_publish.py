@@ -137,9 +137,10 @@ def reached_master(waiting: dict, site: Path) -> bool:
 
 # The one shape of drop name the door reads: <slug>.md. Any other name is moved aside, never read.
 SAFE_DROP = re.compile(r"[a-z0-9][a-z0-9-]{2,80}\.md")
-# The most a drop may hold. Every scan reads all of it, and the gate refuses a page of this size anyway
-# (the page weight limit leaves room for about 140,000 bytes of essay, and Markdown does not shrink).
-MAX_DROP = 200_000
+# The most a drop may hold: five times the longest essay so far (about 18,000 bytes) and twice the 44,000-byte essay
+# the page weight limit was changed to let through. Every scan and the build read all of it, and the Markdown
+# library takes minutes over a hundred thousand bytes of unfinished tags, which no pattern of ours can shorten.
+MAX_DROP = 100_000
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -322,7 +323,7 @@ def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str]
     try:
         raw = inbox.read(name, MAX_DROP)
         if len(raw) > MAX_DROP:
-            raise Refused([f"the drop is longer than {MAX_DROP:,} bytes, which is the limit. The longest essay so far is about 25,000; "
+            raise Refused([f"the drop is longer than {MAX_DROP:,} bytes, which is the limit. The longest essay so far is about 20,000; "
                            "a page this long would be over the weight limit of the site as well"])
         # Windows line ends become plain ones, as they did when the old publisher read the file as text; a
         # byte order mark at the start is not part of the text

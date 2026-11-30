@@ -1276,7 +1276,7 @@ def text_a_record_cannot_keep_is_refused_not_left_to_stick(make) -> None:
     for key, (field, how) in refused.items():
         assert f"'{field}'" in s.reasons(f"x-{key}.md"), f"x-{key}: {s.reasons(f'x-{key}.md')!r}"
         assert s.on_master(f"content/posts/x-{key}.md") is None
-    assert "longer than 200,000 bytes" in s.reasons("x-too-long.md"), s.reasons("x-too-long.md")
+    assert "longer than 100,000 bytes" in s.reasons("x-too-long.md"), s.reasons("x-too-long.md")
     assert s.record("x-bom")["author"] == "bridge-2" and s.reasons("x-bom.md") == "", s.reasons("x-bom.md")
     same(len(s.said), len(refused) + 2, "chat lines")
 

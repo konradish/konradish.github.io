@@ -57,6 +57,10 @@ def kinds(text: str) -> list[str]:
     '[a page](https://example.com "Planted&#110;ame")',
     '<p title="Planted&#110;ame">Words.</p>',
     "<img src=x.png alt='Plantedname'>",
+    "<!-- never closed Planted<b></b>name",
+    "<!-- a first one --> then <!-- Plantedname inside a second -->",
+    "<!-- first never closed <!-- second --> Plantedname after.",
+    "[Planted](" + "https://example.com/" + "x" * 400 + ") Twoword after a long address.",
 ])
 def test_a_deny_term_is_found_as_a_reader_sees_it(text):
     assert any("deny-term" in kind for kind in kinds(text)), text
@@ -109,3 +113,17 @@ def test_a_long_run_of_dots_does_not_take_a_long_time():
     started = time.monotonic()
     rel.pii_scan(text, DENY, "x")
     assert time.monotonic() - started < 2.0
+
+
+@pytest.mark.parametrize("shape", ["a-", "123-", "[", "[[", "![x](", "<!--", "<a b=\"", "a.lan ", "&#", "<", "*", "a@b."])
+def test_a_hostile_text_of_the_size_a_drop_may_have_is_scanned_in_seconds(shape):
+    """A drop is read by an unattended publisher that holds its lock while it reads. Each of these is the start of
+    something that is never finished, repeated to the size limit of a drop (100,000 bytes). A pattern that looks to
+    the end of the text for each of the openings it never finds an end for made the first six take over twenty
+    seconds at twice this size."""
+    import time
+    text = shape * (100_000 // len(shape))
+    started = time.monotonic()
+    rel.pii_scan(text, DENY, "x")
+    rel.cut_at_boundary(text)
+    assert time.monotonic() - started < 5.0, f"{shape!r} repeated to 100,000 bytes took {time.monotonic() - started:.1f} seconds"
