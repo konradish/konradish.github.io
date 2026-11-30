@@ -51,6 +51,9 @@ MINI_POSTS = {
                      "scanned: true\n"),
 }
 
+# The names the checks on the full site start from. Each is taken on the full site, as a real essay of that name would take it.
+DECOYS = ("one-more", "a-post-of-his", "dead-link")
+
 _seeds: dict[bool, Path] = {}
 _room: tempfile.TemporaryDirectory | None = None
 
@@ -91,6 +94,13 @@ def seed(full: bool) -> Path:
             shutil.copy(ROOT / name, tree / name)
         if full:
             shutil.copytree(ROOT / "content", tree / "content", ignore=skip)
+            # An essay for every name a check on the full site would pick, whatever the real site holds. The host's
+            # build runs these checks on the real records, and a real essay named one-more made them fail and the
+            # build with them. So no check may take a name for granted: it asks Scratch.free.
+            for slug in DECOYS:
+                (tree / "content" / "posts" / f"{slug}.md").write_text(
+                    f'---\ntitle: "A Decoy Named {slug}"\nauthor: bridge-2\npublished: 2026-10-0{1 + DECOYS.index(slug)}T12:00:00Z\n'
+                    f'excerpt: "Holds the name {slug}."\ntags: []\nscanned: true\n---\nThis essay is here so that nothing takes its name.\n')
         else:
             (tree / "content" / "posts").mkdir(parents=True)
             for name in ("home.yaml", "bridge-2.md"):
@@ -211,6 +221,11 @@ class Scratch:
     def his_state(self) -> tuple[str, str]:
         his = self.his_checkout()
         return sh(["git", "rev-parse", "HEAD"], cwd=his).strip(), sh(["git", "status", "--porcelain"], cwd=his)
+
+    def free(self, name: str) -> str:
+        """A slug for a made-up post that no record on master has: the name, or name-2, name-3 ..."""
+        taken = lambda slug: self.on_master(f"content/posts/{slug}.md") is not None
+        return next(slug for slug in (name, *(f"{name}-{n}" for n in range(2, 99))) if not taken(slug))
 
     # --- what a check reads
 
@@ -680,20 +695,21 @@ def a_new_essay_changes_only_its_own_files_and_the_lists(make) -> None:
     """On the real site, one more essay adds its page and its picture, and changes the five pages that list
     posts and the list at the foot of every other Bridge-2 essay. Nothing else."""
     s = make(full=True)
+    slug = s.free("one-more")   # not a name the real site has: the host's build runs this check on the real records
     with tempfile.TemporaryDirectory(dir=s.folder) as tmp:
         tree, first, second = Path(tmp) / "tree", Path(tmp) / "a", Path(tmp) / "b"
         rel.export(s.origin, "master", tree)
         rel.build_tree(tree, first)
         others = sorted(p.stem for p in (tree / "content/posts").glob("*.md")
                         if rel.build.split_front_matter(p)[0]["author"] == "bridge-2")   # the record's field, not a phrase in its text
-        (tree / "content/posts/one-more.md").write_text(
+        (tree / f"content/posts/{slug}.md").write_text(
             '---\ntitle: "One More"\nauthor: bridge-2\npublished: 2026-11-29T16:00:00Z\nexcerpt: "e"\ntags: []\nscanned: true\n---\nWords.\n')
         rel.build_tree(tree, second)
         changes = rel.compare(first, second)
-        same(changes.added, ["blog/one-more.html", "og/one-more.png"], "added")
+        same(changes.added, [f"blog/{slug}.html", f"og/{slug}.png"], "added")
         same(changes.removed, [], "removed")
-        same(changes.changed, sorted([*rel.LISTS, *(f"blog/{slug}.html" for slug in others)]), "changed")
-        same(rel.outside_its_own(changes, "one-more", first, second), [], "outside its own")
+        same(changes.changed, sorted([*rel.LISTS, *(f"blog/{other}.html" for other in others)]), "changed")
+        same(rel.outside_its_own(changes, slug, first, second), [], "outside its own")
         for page in second.glob("blog/*.html"):
             same(len(rel.build.other_posts_spans(page.read_text())), 1, f"lists of other posts on {page.name}")
 
@@ -777,9 +793,10 @@ def gate_failure_with_the_essay_is_a_reject(make) -> None:
 def the_real_gate_runs_on_both_trees(make) -> None:
     """With the real gate on the real site: master passes it, and an essay with a dead link fails it and is rejected."""
     s = make(full=True, gate=rel.run_gate)
-    s.drop("dead-link.md", "A link to [a page that is not there](/no-such-page).\n")
+    name = s.free("dead-link") + ".md"
+    s.drop(name, "A link to [a page that is not there](/no-such-page).\n")
     same(s.run(), 1, "exit code")
-    reasons = s.reasons("dead-link.md")
+    reasons = s.reasons(name)
     assert reasons.startswith("gate: FAILED tests/test_site.py::test_every_internal_link_resolves"), reasons
     assert not s.log_has("PARKED"), s.logged
 
@@ -1771,10 +1788,11 @@ def his_pictures_are_all_committed(make) -> None:
 def his_post_passes_the_real_gate(make) -> None:
     """On the real site with the real gate: his post is published, because the door put its slug on the list the gate reads."""
     s = make(full=True, gate=rel.run_gate)
-    code, said = s.his_door(s.write_post("a-post-of-his.md"))
+    slug = s.free("a-post-of-his")
+    code, said = s.his_door(s.write_post(f"{slug}.md"))
     same(code, 0, f"exit code ({said})")
-    assert "a-post-of-his" in s.on_master("tests/konrad-posts.txt").split(), "the slug is not on the list"
-    same(s.record("a-post-of-his")["author"], "konrad", "author")
+    assert slug in s.on_master("tests/konrad-posts.txt").split(), "the slug is not on the list"
+    same(s.record(slug)["author"], "konrad", "author")
 
 
 HIS_CHECKS: list[Callable] = [

@@ -51,6 +51,27 @@ def test_the_checks_cover_both_doors():
     assert door_checks.BRIDGE_2_CHECKS and door_checks.HIS_CHECKS
 
 
+def test_the_checks_on_the_full_site_take_no_name_for_granted():
+    """The host's build runs these checks on the real records. A real essay named one-more, a-post-of-his or
+    dead-link (accepted by a door, since no rule stops it) made three of them fail and the build with them, so
+    nothing could be deployed. The full site the checks start from holds an essay of each of those names, and
+    each check asks Scratch.free for a name that is not taken."""
+    import inspect
+    scratch = make(full=True)
+    for slug in door_checks.DECOYS:
+        assert scratch.on_master(f"content/posts/{slug}.md") is not None, slug
+        assert scratch.free(slug) == f"{slug}-2"
+    full_site = [check for check in door_checks.CHECKS if "full=True" in inspect.getsource(check)]
+    assert len(full_site) == 3, [check.__name__ for check in full_site]
+    for check in full_site:
+        source = inspect.getsource(check)
+        asked = re.findall(r'free\("([a-z-]+)"\)', source)
+        assert asked and set(asked) <= set(door_checks.DECOYS), (check.__name__, asked)
+        for slug in door_checks.DECOYS:
+            for found in re.finditer(rf'"{slug}[^"]*"', source):
+                assert source[found.start() - 5:found.start()] == "free(", (check.__name__, found.group(0))
+
+
 @pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed here")
 def test_the_real_gitleaks_catches_a_token_in_the_source_and_in_what_the_build_adds():
     def real(**how) -> door_checks.Scratch:
