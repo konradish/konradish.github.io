@@ -25,6 +25,7 @@ field has a default. Settings.real() is the one place the real values are writte
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import html
 import io
 import json
@@ -735,6 +736,53 @@ def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> 
     finally:
         os.close(top)
     return problems
+
+
+def folder_digest(source: Path | str, dir_fd: int | None = None) -> str | None:
+    """A fingerprint of a dropped folder: every name in it, every kind of entry and every byte of every file, read
+    the way hold_folder reads it (no link is followed; a link is a mark of its own). None when there is no folder
+    of that name, so that "there was none" and "there is none" are equal. A door takes one when it copies the folder
+    and one before it moves the folder away, and moves it only if the two are equal."""
+    try:
+        top = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "a link, or not a folder"
+    digest = hashlib.sha256()
+
+    def walk(folder_fd: int, depth: int) -> None:
+        for entry in sorted(os.scandir(folder_fd), key=lambda e: e.name):
+            name = entry.name.encode("utf-8", "surrogateescape")
+            try:
+                fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
+            except OSError:
+                digest.update(b"L%d:%s" % (len(name), name))      # a link, or something that cannot be opened
+                continue
+            try:
+                mode = os.fstat(fd).st_mode
+                if stat.S_ISDIR(mode):
+                    digest.update(b"D%d:%s" % (len(name), name))
+                    if depth < 64:
+                        walk(fd, depth + 1)
+                    else:
+                        digest.update(b"deep")
+                    digest.update(b"/")
+                elif stat.S_ISREG(mode):
+                    digest.update(b"F%d:%s%d:" % (len(name), name, os.fstat(fd).st_size))
+                    with os.fdopen(fd, "rb", closefd=False) as file:
+                        for block in iter(lambda: file.read(1 << 20), b""):
+                            digest.update(block)
+                else:
+                    digest.update(b"O%d:%s" % (len(name), name))
+            finally:
+                os.close(fd)
+
+    try:
+        walk(top, 0)
+    finally:
+        os.close(top)
+    return digest.hexdigest()
 
 
 def image_problems(folder: Path) -> list[str]:

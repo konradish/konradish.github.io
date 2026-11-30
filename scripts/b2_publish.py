@@ -208,6 +208,12 @@ class Inbox:
         self.folders = folders
         self.shelves: dict[str, int] = {}
         self.fd = self.open(folders.inbox, create, None)
+        # What the door read, by the name of the drop, so that it can tell before it moves a drop away whether the
+        # agent has written it again since: a fingerprint of the bytes it read, and of the image folder it copied
+        # (None when there was none).
+        self.read_of: dict[str, tuple[int, str]] = {}
+        self.folder_of: dict[str, str | None] = {}
+        self.left: dict[str, str] = {}
 
     def open(self, path: Path, create: bool, parent: int | None) -> int:
         name = path.name if parent is not None else str(path)
@@ -246,7 +252,9 @@ class Inbox:
             return sorted(entry.name for entry in entries if entry.name.endswith(".md"))
 
     def read(self, name: str, limit: int | None = None) -> bytes:
-        return rel.read_regular(name, dir_fd=self.fd, limit=limit)
+        data = rel.read_regular(name, dir_fd=self.fd, limit=limit)
+        self.read_of[name] = (limit or 0, hashlib.sha256(data).hexdigest())
+        return data
 
     def has_folder(self, name: str) -> bool:
         """A folder or a link under the name: either is an image folder that was dropped."""
@@ -257,7 +265,25 @@ class Inbox:
         return stat.S_ISDIR(mode) or stat.S_ISLNK(mode)
 
     def hold_images(self, slug: str, target: Path) -> list[str]:
+        self.folder_of[slug] = rel.folder_digest(slug, self.fd)
         return rel.hold_folder(slug, target, dir_fd=self.fd)
+
+    def changed_since_read(self, name: str, slug: str | None, kind: str) -> str | None:
+        """What the agent has written again since the door read it: "the file", or "the image folder" (only for a
+        drop that is published, whose pictures went out with it), else None. A drop the door never read (a name it
+        refused unread) has nothing to compare, and is moved as before."""
+        if name not in self.read_of:
+            return None
+        limit, digest = self.read_of[name]
+        try:
+            now = hashlib.sha256(rel.read_regular(name, dir_fd=self.fd, limit=limit or None)).hexdigest()
+        except OSError:
+            now = None
+        if now != digest:
+            return "the file"
+        if kind == "published" and slug and rel.folder_digest(slug, self.fd) != self.folder_of.get(slug):
+            return "the image folder"
+        return None
 
     def rename(self, name: str, shelf: int, target: str) -> None:
         try:
@@ -268,10 +294,19 @@ class Inbox:
                                         "The publisher moves a file by renaming it, and that cannot cross file systems.") from None
             raise
 
-    def archive(self, name: str, slug: str | None, kind: str, as_name: str | None = None) -> str:
+    def archive(self, name: str, slug: str | None, kind: str, as_name: str | None = None) -> str | None:
         """Move the drop, and the image folder of its slug when it has one, out of the inbox into
         published/ or rejected/, and return the name the drop has there. What the shelf holds under that
-        name is replaced, never written through. A link in the inbox is moved as a link."""
+        name is replaced, never written through. A link in the inbox is moved as a link.
+
+        A drop that has been written again since the door read it (the agent may do that at any time, and a
+        release takes half a minute) is not moved: what is in the inbox now was never read, scanned or published,
+        and moving it to published/ would say it was. It stays, and the next run reads it like any drop. Returns
+        None then, with the reason in self.left."""
+        changed = self.changed_since_read(name, slug, kind)
+        if changed:
+            self.left[name] = changed
+            return None
         shelf = self.shelf(kind)
         target = free_name(shelf, as_name or name)
         clear(shelf, target)
@@ -302,6 +337,11 @@ class Inbox:
         return final
 
 
+def left_in_place(name: str, inbox: Inbox, settings: Settings) -> None:
+    settings.log(f"LEFT {label(name)}: {inbox.left[name]} was written again while the door was working on it; it stays in the "
+                 "inbox, and the next run reads it as it reads any drop")
+
+
 def reject(name: str, slug: str | None, reasons: list[str], inbox: Inbox, settings: Settings, dry_run: bool) -> None:
     """Refuse a drop: its file (and the image folder of its slug, when there is a slug) go to rejected/, and
     a reason file goes beside them. A name of the safe shape is kept; any other gets the door's own."""
@@ -311,6 +351,9 @@ def reject(name: str, slug: str | None, reasons: list[str], inbox: Inbox, settin
     if dry_run:
         return
     moved = inbox.archive(name, slug, "rejected", name if SAFE_DROP.fullmatch(name) else door_name(name))
+    if moved is None:
+        left_in_place(name, inbox, settings)
+        return
     reason = inbox.write_reason("rejected", moved[:-len(".md")] + ".reason.txt", "\n".join(reasons) + "\n")
     settings.chat(f"[site-publisher] REJECTED {label(name)}: {len(reasons)} reason(s). Reasons in "
                   f"output/publish/rejected/{reason}. Nothing was pushed. Fix and re-drop the file.")
@@ -395,8 +438,10 @@ def process(name: str, inbox: Inbox, folders: Folders, settings: Settings, deny_
             return
         if pending.pop(outcome.slug, None) is not None:
             rel.write_state(settings.state_file, state)
-        inbox.archive(name, outcome.slug, "published")
+        archived = inbox.archive(name, outcome.slug, "published")
         say(f"{word} {shown} -> {outcome.url}{note(outcome)}")
+        if archived is None:
+            left_in_place(name, inbox, settings)
         how = "in-place correction of the live post, live" if word == "UPDATED" else "live"
         settings.chat(f"[site-publisher] {word} \"{outcome.title}\" -> {outcome.url} ({how}). "
                       "Source moved to output/publish/published/.")
@@ -432,8 +477,8 @@ def process(name: str, inbox: Inbox, folders: Folders, settings: Settings, deny_
             say(f"PUSHED {shown}: still not live (commit {str(waiting.get('commit'))[:7]})")
             return False
         say(f"SKIP {shown}: {address} is already published and would not change; not announced")
-        if not dry_run:
-            inbox.archive(name, slug, "published")
+        if not dry_run and inbox.archive(name, slug, "published") is None:
+            left_in_place(name, inbox, settings)
         return True
     return outcome.kind in ("published", "updated")
 

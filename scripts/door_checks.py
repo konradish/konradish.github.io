@@ -1072,6 +1072,82 @@ def a_picture_swapped_after_the_scan_is_not_published(make) -> None:
     same(private.read_bytes(), b"not for the public", "the private file")
 
 
+def a_drop_rewritten_while_it_is_processed_is_not_archived_as_published(make) -> None:
+    """A run takes about half a minute for each drop, and the agent may write the file again in that time. The text
+    that was read is the text that was published; the new text was never read, so it is not moved into published/ as
+    if it had been. It stays where it is, and the next run reads it as it reads any drop: as a revision."""
+    s = make()
+    path = s.drop("a-quiet-essay.md", "Original text.\n")
+    rewritten = False
+
+    def rewrite(tree: Path) -> list[str]:
+        nonlocal rewritten
+        if not rewritten and (tree / "content/posts/a-quiet-essay.md").exists():
+            rewritten = True    # in the middle of the release, as the agent could
+            path.write_text(path.read_text().replace("Original text.", "Rewritten text, containing 214-555-0199."))
+        return []
+
+    s.gate = rewrite
+    same(s.run(), 0, "exit code")
+    assert rewritten, "the drop was not rewritten during the run; the check proves nothing"
+    assert "Original text." in s.on_master("content/posts/a-quiet-essay.md"), "the page that went out is the text that was read"
+    same(s.inbox_files(), ["a-quiet-essay.md"], "the rewritten drop is still in the inbox")
+    assert "Rewritten text" in path.read_text() and not (s.folders.published / "a-quiet-essay.md").exists(), "unread text sits in published/"
+    same(len(s.said), 1, "chat lines (the essay that went out is announced)")
+    assert len(s.log_has("LEFT a-quiet-essay.md")) == 1, s.logged
+    # the next run reads it, and its phone number stops it
+    same(s.run(), 1, "exit code of the next run")
+    assert "phone" in s.reasons("a-quiet-essay.md"), s.reasons("a-quiet-essay.md")
+    assert "Original text." in s.on_master("content/posts/a-quiet-essay.md") and "214" not in s.on_master("content/posts/a-quiet-essay.md")
+
+    # the same for the folder of pictures: one added after the door took its copy is not archived as the essay's
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    t = make()
+    (t.inbox / "with-pictures").mkdir()
+    (t.inbox / "with-pictures" / "hero.png").write_bytes(png)
+    t.drop("with-pictures.md", front="hero: hero.png\n")
+    changed = False
+
+    def add(tree: Path) -> list[str]:
+        nonlocal changed
+        if not changed and (tree / "content/posts/with-pictures.md").exists():
+            changed = True
+            (t.inbox / "with-pictures" / "later.png").write_bytes(png)
+        return []
+
+    t.gate = add
+    same(t.run(), 0, "exit code")
+    assert changed
+    same(sorted(p.name for p in (t.inbox / "with-pictures").iterdir()), ["hero.png", "later.png"], "the folder is where it was")
+    same(t.inbox_files(), ["with-pictures.md"], "the drop is left with its folder")
+    assert not (t.folders.published / "with-pictures").exists() and not (t.folders.published / "with-pictures.md").exists()
+    t.gate = lambda tree: []
+    same(t.run(), 0, "exit code of the next run")
+    same(sorted(p.name for p in (t.folders.published / "with-pictures").iterdir()), ["hero.png", "later.png"], "archived once nothing changed")
+    same(t.inbox_files(), [], "the inbox after the second run")
+
+    # a drop refused on what was read, and rewritten meanwhile, is not moved to rejected/ with a reason about the old text
+    u = make()
+    path = u.drop("clean-by-now.md", f"A token: {token()}\n")
+    inner = u.settings.gitleaks
+
+    def fixed_meanwhile(folder: Path, label: str) -> list[str]:
+        found = inner(folder, label)
+        if found and label == "source":
+            path.write_text(path.read_text().replace(path.read_text().split("A token: ")[1].strip(), "none"))
+        return found
+
+    u.settings.gitleaks = fixed_meanwhile
+    same(u.run(), 1, "exit code")
+    same(u.inbox_files(), ["clean-by-now.md"], "the rewritten drop was kept in the inbox")
+    same(u.rejected_names(), [], "rejected/")
+    same(u.said, [], "chat")
+    assert u.log_has("LEFT clean-by-now.md"), u.logged
+    u.settings.gitleaks = inner
+    same(u.run(), 0, "exit code of the next run")
+    assert u.on_master("content/posts/clean-by-now.md") is not None
+
+
 def the_publishers_folders_must_be_real_folders(make) -> None:
     """If the inbox or one of its two side folders is a symbolic link, the door does nothing through it:
     no file is read, moved or written, and Konrad is told once."""
@@ -1847,6 +1923,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     the_commit_is_the_tree_that_was_checked,
     a_symbolic_link_is_never_read,
     a_picture_swapped_after_the_scan_is_not_published,
+    a_drop_rewritten_while_it_is_processed_is_not_archived_as_published,
     the_publishers_folders_must_be_real_folders,
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
