@@ -66,7 +66,7 @@ def commit_message(source: Source, new: bool) -> str:
 
 
 DOOR = Door(author="konrad", committer=None, message=commit_message, pii=False, scanned=False,
-            code=("build.py", "scripts/release.py", "scripts/publish_post.py"), extra=add_to_his_posts)
+            code=("build.py", "charts.py", "scripts/release.py", "scripts/publish_post.py"), extra=add_to_his_posts)
 
 
 def read_post(path: Path, settings: Settings, say: Callable[[str], None]) -> Source:

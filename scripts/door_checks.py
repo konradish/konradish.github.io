@@ -92,9 +92,9 @@ def seed(full: bool) -> Path:
     if full not in _seeds:
         tree = room() / ("seed-full" if full else "seed-mini")
         skip = shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc")
-        for name in ("templates", "static", "scripts", "tests"):
+        for name in ("templates", "static", "scripts", "tests", "tools"):
             shutil.copytree(ROOT / name, tree / name, ignore=skip)
-        for name in ("build.py", "pyproject.toml", "wrangler.jsonc", ".gitignore"):
+        for name in ("build.py", "charts.py", "pyproject.toml", "wrangler.jsonc", ".gitignore"):
             shutil.copy(ROOT / name, tree / name)
         if full:
             shutil.copytree(ROOT / "content", tree / "content", ignore=skip)

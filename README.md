@@ -34,7 +34,7 @@ The gate takes about three minutes. Most of that is the tests of the two publish
 | `wrangler.jsonc` | Cloudflare config: serve `dist/` as static files |
 | `tests/` | The gate, and a one-time migration proof. `tests/konrad-posts.txt` lists the posts Konrad Odell wrote |
 | `scripts/` | The two publishing doors and the release steps they share. See [Publishing](#publishing) |
-| `tools/` | `addresses.py` and `migrate.py`, both tied to the move off GitHub Pages; `door_proof.py` and its report `door-proof.md` |
+| `tools/` | `addresses.py` and `migrate.py`, both tied to the move off GitHub Pages; `door_proof.py` and its report `door-proof.md`; `chart_data.py`, which writes `content/charts/`, and its report `figures-report.md` |
 | `docs/cutover.md` | The steps that make this branch the live site. None is done |
 | `package.json` | Resume tooling from the old layout. See [Not done yet](#not-done-yet) |
 

@@ -12,7 +12,9 @@ script, stylesheet or frame from a host the policy does not name. It also stops 
 the two things that policy lets through and that take a reader off the page with no
 click: a <base> element and a <meta http-equiv="refresh">. And it stops on a post body (or the
 explainer) that holds a script of any type, a frame, a form or a form control, or a meta, link or
-base element: those are the template's, or are things the policy does not stop.
+base element: those are the template's, or are things the policy does not stop. A chart file under
+content/charts/ stops it too, when a value has no source or the file is not as tools/chart_data.py
+wrote it: see charts.py.
 """
 
 from __future__ import annotations

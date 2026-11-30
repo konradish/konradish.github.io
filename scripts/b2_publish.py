@@ -89,7 +89,7 @@ def commit_message(source: Source, new: bool) -> str:
 
 
 DOOR = Door(author="bridge-2", committer=AUTHOR, message=commit_message, pii=True, scanned=True,
-            code=("build.py", "scripts/release.py", "scripts/b2_publish.py"))
+            code=("build.py", "charts.py", "scripts/release.py", "scripts/b2_publish.py"))
 
 
 @dataclass
