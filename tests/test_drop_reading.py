@@ -55,9 +55,6 @@ def test_a_date_that_is_not_a_date_is_refused_in_a_few_words(value):
 
 # --- a folder of pictures is copied under limits ------------------------------------------------------------------
 
-import os  # noqa: E402
-
-
 def folder_size(folder) -> int:
     return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
 
