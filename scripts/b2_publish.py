@@ -465,7 +465,9 @@ def process(name: str, inbox: Inbox, folders: Folders, settings: Settings, deny_
             ensure_site_checkout(settings)
             outcome = rel.release(source, DOOR, settings, dry_run=dry_run, pushing=remember, announce=announce)
         except Refused as refused:
-            reject(name, slug, refused.reasons, inbox, settings, dry_run)
+            # the folder of pictures goes with the drop whose own name it carries; a slug field that names another
+            # drop's folder does not make it this drop's to take away
+            reject(name, slug if slug == name[:-len(".md")] else None, refused.reasons, inbox, settings, dry_run)
             return False
 
     address = rel.build.post_url(slug)

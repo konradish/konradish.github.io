@@ -1246,6 +1246,24 @@ def a_drop_named_after_a_publisher_folder_moves_nothing_else(make) -> None:
          ["published.md", "published.reason.txt", "some-name.md", "some-name.reason.txt"], "rejected/")
 
 
+def a_refused_drop_does_not_take_the_picture_folder_of_another_drop(make) -> None:
+    """The image folder that goes with a drop is named after its slug. A drop whose slug field names another drop's folder
+    and is refused used to take that folder into rejected/ with it, and the other drop, which was fine, was then refused
+    for a hero that was not there."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    s.drop("a-first-essay.md", '<p style="color: red">Red.</p>\n', front="slug: b-second-essay\n")
+    (s.inbox / "b-second-essay").mkdir()
+    (s.inbox / "b-second-essay" / "hero.png").write_bytes(png)
+    s.drop("b-second-essay.md", title="The Second", front="hero: hero.png\n")
+    same(s.run(), 1, "exit code")
+    assert "inline style attribute" in s.reasons("a-first-essay.md"), s.reasons("a-first-essay.md")
+    assert subprocess.run(["git", "-C", str(s.origin), "cat-file", "-e", "master:static/blog/b-second-essay/hero.png"]).returncode == 0, \
+        f"the second drop lost its folder: {s.reasons('b-second-essay.md')}"
+    assert not (s.folders.rejected / "b-second-essay").exists()
+    same(s.reasons("b-second-essay.md"), "", "reasons for the second drop")
+
+
 def odd_file_names_are_moved_aside_and_nothing_else_moves(make) -> None:
     """Only a name of lowercase letters, digits and hyphens, 3 to 81 long, then .md, is read as a drop. Any
     other name is moved to rejected/ under a name the door chooses, with a reason, and no folder of the
@@ -1982,6 +2000,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     an_announcement_is_not_lost_when_the_source_cannot_be_archived,
     the_publishers_folders_must_be_real_folders,
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
+    a_refused_drop_does_not_take_the_picture_folder_of_another_drop,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,
