@@ -8,11 +8,11 @@ The Cloudflare side is further along than the rest: the Worker `konradodell-site
 
 | Part | State | Checked by |
 |---|---|---|
-| The build and the gate | Ready | `uv run build.py && uv run pytest`, about two minutes on this machine, on Python 3.13 and 3.14 |
+| The build and the gate | Ready | `uv run build.py && uv run pytest`, about three minutes on this machine, on Python 3.13 and 3.14 |
 | The Bridge-2 door, `scripts/b2_publish.py` | Ready. Never run against the real inbox, remote or chat | `uv run scripts/b2_publish.py --selftest`, `tests/test_doors.py`, `tools/door-proof.md` |
 | Konrad Odell's door, `scripts/publish_post.sh` | Ready. Never run against the real remote | the same selftest and tests |
 | The Worker `konradodell-site` on Cloudflare | Connected to `konradish/konradish.github.io`. Production branch `rebuild`. Preview builds off. A push to `rebuild` builds and deploys by itself, checked end to end on 2026-11-29 | the GitHub check "Workers Builds: konradodell-site" on `304aea1`, and the dashboard |
-| The build on Cloudflare's image | Passed at `304aea1`, from a shallow clone, with Python 3.14.8 and uv 0.13.4 and no gitleaks. The tests of the two doors, which came later, have not run there yet | the same check run |
+| The build on Cloudflare's image | Passed at `304aea1`, from a shallow clone, with Python 3.14.8 and uv 0.13.4 and no gitleaks. The tests of the two doors, which came later, have not run there yet; they were run in a shallow clone with no gitleaks on the `PATH`, on Python 3.13 and 3.14 | the same check run |
 | The domain on Cloudflare | No routes and no domain: `wrangler.jsonc` has none, and nothing in the dashboard routes `konradodell.com` to the Worker | nothing |
 
 ### How the branch `rebuild` got to GitHub
@@ -132,7 +132,7 @@ The Worker's address is public. Preview builds are off, so no other address is m
 
 Known from the saved pages and from the build log:
 
-- The build image has `git`; it is in the page's list of pre-installed packages. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks; the one test that runs the real gitleaks is skipped where it is not installed.
+- The build image has `git`; it is in the page's list of pre-installed packages. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks: the tests that run the real gitleaks are skipped where it is not installed, and the one test that puts it back on the `PATH` checks the rest of its run only where it is. Cloudflare's image has none, so the gate there runs on the stand-in scan; the real one is checked by `uv run scripts/b2_publish.py --selftest` on this machine.
 - The image runs this build: `304aea1` passed on it. The build runs in a shallow clone, with Python 3.14.8 and uv 0.13.4. The migration proof skips itself in a clone without the old commit (that is what `304aea1` changed); in a full clone, `uv run pytest -m migration` runs it.
 - The built site was byte-identical under Python 3.13.3 and 3.14.6 on this machine.
 
@@ -228,7 +228,7 @@ The poem wrapper is not in that file: no Markdown file under the container's hom
 Two places, outside this repository, still tell a person or an agent to run `uv run publish.py` or describe the old publisher. After the cutover `master` has no `publish.py`:
 
 - `~/ObsidianNotes/Projects/Blog/README.md`: the quick reference near the top (lines 9 to 13) and the publish step (lines 60 to 61, and line 75). They should say `scripts/publish_post.sh <file>` from the site checkout, with `--preview` first.
-- `~/.claude/skills/infrastructure/REFERENCE.md`: the section "konradodell.com: Cloudflare owns TLS; Bridge-2 publisher" from line 1470. It says the publisher runs from the `-master` worktree and that Pages builds from `master`; both stop being true.
+- `~/.claude/skills/infrastructure/REFERENCE.md`: the section "konradodell.com: Cloudflare owns TLS; Bridge-2 publisher" from line 1471. It says the publisher runs from the `-master` worktree and that Pages builds from `master`; both stop being true.
 
 One note in the blog folder carries a publish boundary: `the-shrinking-outside.md`, whose comment starts on line 56 and ends on line 58. The door reads it (it leaves out 9 lines) and the note itself does not need to change.
 
@@ -236,6 +236,7 @@ One note in the blog folder carries a publish boundary: `the-shrinking-outside.m
 
 - **The reason names the deny-list term.** A refused essay's reason file says which term it matched (`markdown: deny-term -> 'the term'`), and Bridge-2 can read `rejected/`. An agent that wanted to learn the list could do it one term at a time, by dropping essays. This is the old publisher's behaviour and is unchanged. The default stays: the reason says what to change, and the agent is the one that wrote the text. To close it, make the reason in `release.pii_scan` say `deny-term` and give the file and line only; the agent then cannot tell which word to take out. Your call, not the code's.
 - **Terms that are inside longer words are not names.** The deny list matches whole words, with a hyphen or an underscore not making a new word. `zebrafish2`, `zebrafishes` and `MyZebrafish` are other words, as `Plantednamesake` is. A match anywhere in a word would stop ordinary text for any short name on the list.
+- **A name with punctuation is also read without it.** A term listed as `St. Louis`, `Mary-Ann` or `O'Brien` is found as `St Louis`, `Mary Ann`, `O Brien` and `OBrien` too, and a curly apostrophe is the same as a straight one. A line of the deny list that starts with `#` is a comment, so a term cannot start with one.
 - **Short names in pictures.** A name of five letters or more in a picture's bytes is found wherever it sits. A name of three or four letters, which two terms on the list are, is found only with no letter beside it, or at the end of a PNG chunk; the chance of one turning up in the pixels of a picture is too high to match it anywhere.
 - **The personal-data patterns** are the old publisher's and still stop ordinary text (`threading.local`, `[[ -f ]]`, `10.2.3.4`). They also miss a ten-digit phone number with no separators, `~/ObsidianNotes`, `/Users/...`, a street address in lower case, a ZIP and a GPS coordinate. Adding or loosening a pattern is a change of what a privacy gate stops, so none was made.
 

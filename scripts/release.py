@@ -93,7 +93,7 @@ PII_PATTERNS = {
 # that is not in a comment the door can read, stops the door: a note that was meant to stay private is
 # worse to publish than a post that has to be changed.
 BOUNDARY_WORDS = "PUBLISH BOUNDARY"
-LOOSE_BOUNDARY = re.compile(r"publish[\s_-]*boundary", re.I)
+LOOSE_BOUNDARY = re.compile(r"publish[\s_-]*bound\w*", re.I)   # "bound" so that a slip in the rest of the word is read too
 
 # The pages that list posts. A post changes them; that is what they are for.
 LISTS = ("index.html", "blog.html", "bridge-2.html", "feed.xml", "sitemap.xml")
@@ -201,7 +201,9 @@ def load_deny_terms(path: Path) -> list[str]:
 # that looks to the end of the text for each of ten thousand openings it never finds an end for takes minutes.
 MARKDOWN_LINK = re.compile(r"""!?\[([^\]\n]{0,300})\]\(\s*([^)\s]{0,500})(?:\s+(?:"([^"]{0,300})"|'([^']{0,300})'))?\s*\)""")
 EMPHASIS = re.compile(r"[*_~`\\]")
-SEPARATORS = re.compile(r"[-_./\\:]+")
+SEPARATORS = re.compile(r"[-_./\\:']+")
+# The marks a text uses for an apostrophe. A name written with the curly one is the name written with the straight one.
+APOSTROPHES = {ord(ch): "'" for ch in "\u2018\u2019\u201b\u02bc\u02b9\u2032\u00b4\uff07"}
 # Invisible characters that are not format characters (category Cf is removed whole): fillers and
 # the combining grapheme joiner. Variation selectors change how a letter is drawn, not what it is.
 INVISIBLE = set("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
@@ -244,7 +246,7 @@ def tidy(text: str) -> str:
     word), and the marks put on a letter taken off it, so that the letters a reader sees
     are next to each other: a name with an accent laid inside it, or with a Cyrillic letter drawn like a Latin
     one, is the name."""
-    folded = unicodedata.normalize("NFKD", unescaped(text)).translate(DASHES)
+    folded = unicodedata.normalize("NFKD", unescaped(text).translate(APOSTROPHES)).translate(DASHES)
     shown = "".join(ch for ch in folded if ch not in INVISIBLE and unicodedata.category(ch) not in ("Cf", "Mn")
                     and not (unicodedata.category(ch) == "Cc" and not ch.isspace()))   # a control takes no room: NUL, backspace, DEL, C1
     return shown.translate(LOOKALIKES)
@@ -325,9 +327,16 @@ def deny_forms(texts: list[str]) -> list[str]:
     out: set[str] = set()
     for text in texts:
         for base in (text, EMPHASIS.sub("", text), EMPHASIS.sub(" ", text)):
-            for form in (base, SEPARATORS.sub(" ", base)):
+            for form in with_separators_read(base):
                 out.add(" ".join(form.casefold().split()))
     return sorted(out)
+
+
+def with_separators_read(text: str) -> tuple[str, str, str, str]:
+    """A text as it is, with hyphens, dots, slashes, underscores and apostrophes read as spaces, with the
+    apostrophes left out, and both. O'Brien, O Brien and OBrien are one name, and so are St. Louis and St.Louis."""
+    bare = text.replace("'", "")
+    return text, SEPARATORS.sub(" ", text), bare, SEPARATORS.sub(" ", bare)
 
 
 def has_term(text: str, term: str) -> bool:
@@ -433,8 +442,10 @@ def deny_hits(texts: list[str], deny_terms: list[str]) -> list[str]:
     forms = deny_forms(texts)
     found = []
     for term in deny_terms:
-        wanted = " ".join(tidy(term).casefold().split())
-        if wanted and any(has_term(form, wanted) for form in forms):
+        # the term gets the readings the text gets: a name listed as "St. Louis" or "Mary-Ann" is also "St Louis" and "Mary Ann"
+        wanted = {" ".join(form.casefold().split()) for form in with_separators_read(tidy(term))}
+        wanted.discard("")
+        if any(has_term(form, want) for want in wanted for form in forms):
             found.append(term)
     return found
 
@@ -446,7 +457,7 @@ def gitleaks_scan(path: Path, label: str) -> list[str]:
     try:
         try:
             r = subprocess.run(
-                ["gitleaks", "dir", str(path), "--no-banner", "--redact", "--exit-code", "0", "-r", str(report)],
+                ["gitleaks", "dir", str(path), "--no-banner", "--redact", "--ignore-gitleaks-allow", "--exit-code", "0", "-r", str(report)],
                 capture_output=True, text=True, timeout=120,
             )
         except FileNotFoundError as e:
@@ -816,8 +827,13 @@ def cut_at_boundary(text: str) -> tuple[str, int | None]:
             return text[:start], len(text[start:].splitlines())
         at = end + 3
     loose = LOOSE_BOUNDARY.search(text)
+    where = f"are on line {line_of(loose.start())}" if loose else ""
+    if not loose:
+        # the same words as a reader sees them: an entity, an invisible character, or a comment end between the two words
+        loose = LOOSE_BOUNDARY.search(re.sub(r"<!--|--!?>", " ", tidy(text)))
+        where = "are in the text, written with an entity, an invisible character, or split by comment marks"
     if loose:
-        raise Refused([f"the words {BOUNDARY_WORDS} (as {loose.group(0)!r}) are on line {line_of(loose.start())}, but not in an HTML comment "
+        raise Refused([f"the words {BOUNDARY_WORDS} (as {loose.group(0)!r}) {where}, but not in an HTML comment "
                        f"that the door reads as the boundary. It reads a comment outside a code fence, closed, that holds the words "
                        f"{BOUNDARY_WORDS} in capitals, on one line or over several. Everything from the start of that comment is left out."
                        + (f" A comment that opens on line {line_of(unclosed)} is never closed." if unclosed is not None else "")
@@ -879,6 +895,12 @@ class _TooMuch(Exception):
     """The folder is over a limit: the copy stops here, and the reason is in the problems."""
 
 
+def printable(name: str) -> str:
+    """A file name fit for a reason, a log line and a chat line: printable ASCII only. The agent chooses these names, and a name
+    that is not valid UTF-8 cannot be written to a reason file or printed."""
+    return re.sub(r"[^ -~]", "?", name)
+
+
 def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> list[str]:
     """Copy a dropped folder into a place only the publisher writes, and say what is wrong with
     it. Every folder and file is opened without following a symbolic link, so a link put there
@@ -895,7 +917,7 @@ def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> 
             raise _TooMuch
         into.mkdir()
         for entry in sorted(os.scandir(folder_fd), key=lambda e: e.name):
-            rel_name = f"{shown}{entry.name}"
+            rel_name = f"{shown}{printable(entry.name)}"
             try:
                 fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_fd)
             except OSError:

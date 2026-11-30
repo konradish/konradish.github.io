@@ -21,6 +21,7 @@ import dataclasses
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -101,7 +102,30 @@ def test_a_gitleaks_that_cannot_run_parks_the_run_and_publishes_nothing(tmp_path
     assert len(scratch.said) == 1 and scratch.said[0].startswith("[site-publisher] PARKED a-new-essay.md: not published, and the essay is not at fault")
     assert scratch.run() == 1 and len(scratch.said) == 1, "said once"
     monkeypatch.setenv("PATH", path)
-    assert scratch.run() == 0 and scratch.on_master("content/posts/a-new-essay.md") is not None
+    if shutil.which("gitleaks") is not None:   # the standing gate runs where there is none (Cloudflare's image): it can only be parked there
+        assert scratch.run() == 0 and scratch.on_master("content/posts/a-new-essay.md") is not None
+
+
+def test_the_secret_scan_is_told_to_read_a_line_that_asks_to_be_skipped(monkeypatch):
+    """gitleaks skips any line that carries `gitleaks:allow`, and a drop can write that on the line with its token. The
+    scan must not honour it: the argument that says so is always passed (this test needs no gitleaks binary)."""
+    seen = []
+
+    def fake(argv, **how):
+        seen.append(argv)
+        Path(argv[argv.index("-r") + 1]).write_text("[]")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(rel.subprocess, "run", fake)
+    assert rel.gitleaks_scan(Path("."), "source") == []
+    assert seen and "--ignore-gitleaks-allow" in seen[0], seen
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed here")
+@pytest.mark.parametrize("line", ["The key is {t} ok. gitleaks:allow", "{t} <!-- gitleaks:allow -->", "export GH={t} # gitleaks:allow"])
+def test_the_real_gitleaks_still_finds_a_token_on_a_line_that_says_allow(tmp_path, line):
+    (tmp_path / "x.md").write_text(line.format(t=door_checks.token()) + "\n")
+    assert rel.gitleaks_scan(tmp_path, "source") == ["source: gitleaks github-pat in x.md:1"]
 
 
 @pytest.mark.parametrize("contents", [None, "", "# only a comment\n\n   \n", "\ufeff# a byte order mark and nothing else\r\n"])
@@ -237,3 +261,26 @@ def test_a_message_is_one_line():
     parked = rel.Parked("git", "commit or push failed: rc=1: The following paths are ignored\nstatic/blog/build\r\nhint: Use -f")
     assert parked.message == "commit or push failed: rc=1: The following paths are ignored static/blog/build hint: Use -f"
     assert str(parked) == parked.message
+
+
+def test_a_picture_with_a_name_that_is_not_text_is_refused_and_the_agent_is_told():
+    """A picture named in Latin-1 bytes (cafe with an e-acute as one byte) could not be written to a reason file: the drop was
+    moved to rejected/ and then the run stopped with an error, so Bridge-2 got no reason and no chat line."""
+    scratch = make()
+    drop = scratch.drop("a-new-essay.md")
+    pictures = scratch.inbox / "a-new-essay"
+    pictures.mkdir()
+    (pictures / os.fsdecode(b"caf\xe9.png")).write_bytes(b"x")
+    assert scratch.run() == 1      # a refusal is 1
+    assert not drop.exists() and scratch.commits() == 1
+    assert len(scratch.said) == 1 and scratch.said[0].startswith("[site-publisher] REJECTED a-new-essay.md: 1 reason(s). Reasons in "), scratch.said
+    (reason,) = sorted(scratch.folders.rejected.glob("*.reason.txt"))
+    assert "caf?.png is not a picture this site publishes" in reason.read_text(encoding="utf-8"), reason.read_text()
+
+
+def test_a_reason_that_cannot_be_written_still_tells_the_agent(monkeypatch):
+    scratch = make()
+    scratch.drop("a-new-essay.md", title="")
+    monkeypatch.setattr(b2_publish.Inbox, "write_reason", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    assert scratch.run() == 1
+    assert len(scratch.said) == 1 and "reason file could not be written" in scratch.said[0] and scratch.said[0].startswith("[site-publisher] REJECTED"), scratch.said

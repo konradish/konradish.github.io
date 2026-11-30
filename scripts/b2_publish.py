@@ -350,7 +350,7 @@ class Inbox:
         temp = f".reason-{secrets.token_hex(8)}.tmp"
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=shelf)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as out:
                 out.write(text)
             final = free_name(shelf, name)
             os.rename(temp, final, src_dir_fd=shelf, dst_dir_fd=shelf)
@@ -380,9 +380,15 @@ def reject(name: str, slug: str | None, reasons: list[str], inbox: Inbox, settin
     if moved is None:
         left_in_place(name, inbox, settings)
         return
-    reason = inbox.write_reason("rejected", moved[:-len(".md")] + ".reason.txt", "\n".join(reasons) + "\n")
-    settings.chat(f"[site-publisher] REJECTED {label(name)}: {len(reasons)} reason(s). Reasons in "
-                  f"output/publish/rejected/{reason}. Nothing was pushed. Fix and re-drop the file.")
+    try:
+        reason = inbox.write_reason("rejected", moved[:-len(".md")] + ".reason.txt", "\n".join(reasons) + "\n")
+        where = f"Reasons in output/publish/rejected/{reason}."
+    except (OSError, ValueError) as e:
+        # the drop is already in rejected/ and must not be left unsaid: the reasons are in the publisher's log
+        settings.log(f"ERROR {label(name)}: the reason file could not be written: {e}")
+        where = "The reason file could not be written; Konrad has the reasons in the publisher's log."
+    settings.chat(f"[site-publisher] REJECTED {label(name)}: {len(reasons)} reason(s). {where} "
+                  "Nothing was pushed. Fix and re-drop the file.")
 
 
 def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str], hold: Path) -> Source:

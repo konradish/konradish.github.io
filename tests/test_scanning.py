@@ -96,6 +96,23 @@ def test_a_deny_term_is_found_as_a_reader_sees_it(text):
     assert any("deny-term" in kind for kind in kinds(text)), text
 
 
+@pytest.mark.parametrize("term, text", [
+    ("O'Brien", "O\u2019Brien"), ("O'Brien", "O&rsquo;Brien"), ("O'Brien", "O\u2018Brien"), ("O'Brien", "O\u02bcBrien"),
+    ("O'Brien", "OBrien"), ("O'Brien", "O Brien"), ("O\u2019Brien", "O'Brien"),
+    ("St. Louis", "St Louis"), ("St. Louis", "St.Louis"), ("St. Louis", "st-louis"),
+    ("Quillon St.", "Quillon St"), ("Quillon St.", "Quillon St."),
+    ("Mary-Ann", "Mary_Ann"), ("Mary-Ann", "Mary.Ann"), ("Mary-Ann", "Mary/Ann"), ("Mary-Ann", "Mary Ann"), ("Mary-Ann", "Mary - Ann"),
+    ("a.b.c", "a b c"), ("a.b.c", "a-b-c"),
+])
+def test_a_deny_term_with_punctuation_is_found_with_the_punctuation_written_another_way(term, text):
+    reasons = rel.pii_scan(f"A line with {text} in it.", [term], "x")
+    assert any("deny-term" in reason for reason in reasons), (term, text, reasons)
+
+
+def test_a_deny_term_with_punctuation_does_not_make_other_words_the_name():
+    assert rel.pii_scan("Brien and O are two words; Louis went past St Peter.", ["O'Brien", "St. Louis"], "x") == []
+
+
 @pytest.mark.parametrize("text", [
     "<em>x</em>Planted<!-- -->name is a longer word, as xPlantedname is without markup.",
     "A clean paragraph about checks.",

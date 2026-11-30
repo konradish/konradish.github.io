@@ -64,6 +64,12 @@ def test_a_text_without_the_words_is_whole(text):
     ("a\n```\n<!-- PUBLISH BOUNDARY -->\nprivate, in a fence that is never closed\n", "are on line 3"),
     ("a\n<!-- PUBLISH BOUNDARY: never closed\nprivate\n", "A comment that opens on line 2 is never closed"),
     ("a\n<!-- a note\n\nb\n<!-- PUBLISH BOUNDARY\nprivate\n", "A comment that opens on line 2 is never closed"),
+    ("a\n<!-- PUBLISH&#32;BOUNDARY -->\nprivate\n", "written with an entity"),
+    ("a\n<!-- PUBLISH&nbsp;BOUNDARY -->\nprivate\n", "written with an entity"),
+    ("a\n<!-- PUBLISH --><!-- BOUNDARY -->\nprivate\n", "split by comment marks"),
+    ("a\n<!-- PUBLISH\u200bBOUNDARY -->\nprivate\n", "written with an entity"),
+    ("a\n<!-- PUBLISH BOUNDRY -->\nprivate\n", "(as 'PUBLISH BOUNDRY') are on line 2"),
+    ("a\n<!-- \uff30\uff35\uff22\uff2c\uff29\uff33\uff28 BOUNDARY -->\nprivate\n", "written with an entity"),
 ])
 def test_the_words_with_no_comment_the_door_can_read_stop_it(text, why):
     with pytest.raises(rel.Refused) as stopped:
