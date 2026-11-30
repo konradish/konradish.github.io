@@ -8,7 +8,7 @@ The Cloudflare side is further along than the rest: the Worker `konradodell-site
 
 | Part | State | Checked by |
 |---|---|---|
-| The build and the gate | Ready | `uv run build.py && uv run pytest`, about three minutes on this machine, on Python 3.13 and 3.14 |
+| The build and the gate | Ready | `uv run build.py && uv run pytest`, about three minutes on this machine, on Python 3.13 and 3.14. Cloudflare runs the lighter `uv run build.py && uv run pytest -m "not doors and not migration"` since 2026-11-30 (see Cloudflare Workers Builds) |
 | The Bridge-2 door, `scripts/b2_publish.py` | Ready. Never run against the real inbox, remote or chat | `uv run scripts/b2_publish.py --selftest`, `tests/test_doors.py`, `tools/door-proof.md` |
 | Konrad Odell's door, `scripts/publish_post.sh` | Ready. Never run against the real remote | the same selftest and tests |
 | The Worker `konradodell-site` on Cloudflare | Connected to `konradish/konradish.github.io`. Production branch `rebuild`. Preview builds off. A push to `rebuild` builds and deploys by itself, checked end to end on 2026-11-29 | the GitHub check "Workers Builds: konradodell-site" on `304aea1`, and the dashboard |
@@ -92,7 +92,7 @@ The repository is already connected. There is nothing to connect, no repository 
 | Production branch | `rebuild` | change to `master`, in the dashboard, Settings > Builds |
 | Preview builds | off | stay off |
 | Root directory | `/` | the same |
-| Build command | `uv run build.py && uv run pytest` | the same |
+| Build command | `uv run build.py && uv run pytest -m "not doors and not migration"`. It was `uv run build.py && uv run pytest` until 2026-11-30, changed in the dashboard (Settings > Builds > Build command) | the same |
 | Deploy command | `npx wrangler deploy` | the same |
 | Build variable | none | optionally `SKIP_DEPENDENCY_INSTALL` = `1` |
 
@@ -132,14 +132,14 @@ The Worker's address is public. Preview builds are off, so no other address is m
 
 Known from the saved pages and from the build log:
 
-- The build image has `git`; it is in the page's list of pre-installed packages. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks: the tests that run the real gitleaks are skipped where it is not installed, and the one test that puts it back on the `PATH` checks the rest of its run only where it is. Cloudflare's image has none, so the gate there runs on the stand-in scan; the real one is checked by `uv run scripts/b2_publish.py --selftest` on this machine.
+- The build image has `git`; it is in the page's list of pre-installed packages. The door tests in the gate make scratch repositories with it. They need no network and no gitleaks: the tests that run the real gitleaks are skipped where it is not installed, and the one test that puts it back on the `PATH` checks the rest of its run only where it is. Cloudflare's image has none, and since 2026-11-30 Cloudflare does not run the doors' tests at all (the lighter build command); the real scan is checked by `uv run scripts/b2_publish.py --selftest` on this machine.
 - The image runs this build: `304aea1` passed on it. The build runs in a shallow clone, with Python 3.14.8 and uv 0.13.4. The migration proof skips itself in a clone without the old commit (that is what `304aea1` changed); in a full clone, `uv run pytest -m migration` runs it.
 - The built site was byte-identical under Python 3.13.3 and 3.14.6 on this machine.
 
 Not checked:
 
 - The tests of the two doors on Cloudflare's image. They came after `304aea1`; step 3 is where they run there first. They need `git` and nothing else outside the repository.
-- How long a build takes. The GitHub check on `304aea1` records the same start and end time, so it says nothing; read the duration from the dashboard's build history at step 3. The publisher waits ten minutes for a pushed essay to answer, then says "pushed, not live yet" and looks again on its next run. The gate takes about two minutes here (it grew from one when the doors' rules were added). If Cloudflare's builder takes more than about eight minutes, every essay is announced `PUSHED` first and `PUBLISHED` fifteen minutes later; `LIVE_WAIT` in `scripts/release.py` is the number to raise then, and `SKIP_DEPENDENCY_INSTALL` the way to shorten the build.
+- How long a build takes. The GitHub check on `304aea1` records the same start and end time, so it says nothing; read the duration from the dashboard's build history at step 3. The publisher waits ten minutes for a pushed essay to answer, then says "pushed, not live yet" and looks again on its next run. The gate takes about two minutes here (it grew from one when the doors' rules were added). **Observed on 2026-11-30**, with the full gate: the same commit (`87706dc`) took 6 minutes 2 seconds on `rebuild` and 19 minutes 28 seconds on `master`, against Cloudflare's 20-minute limit, and an earlier build failed after 4 minutes 35 seconds on a test. The cause of the spread was not found; the doors' tests, which make scratch repositories and run `git` many times, are the slowest part and the likeliest to vary on a shared builder. A build that hits the limit would leave a pushed essay undeployed, so the command was changed to the lighter gate on 2026-11-30 (with the owner's yes). It loses nothing for an essay: each door runs that same gate on the tree with the post before it pushes. What it does not run on Cloudflare is the tests of the doors' own code; those run on this machine, in the full gate and in `--selftest`, before a change to a door is pushed. The build time with the lighter command is recorded in the campaign log once seen. If Cloudflare's builder takes more than about eight minutes, every essay is announced `PUSHED` first and `PUBLISHED` fifteen minutes later; `LIVE_WAIT` in `scripts/release.py` is the number to raise then, and `SKIP_DEPENDENCY_INSTALL` the way to shorten the build.
 - Whether Cloudflare adds its analytics script to pages a Worker serves. Ask with `Accept: text/html`; a plain `curl` does not get the script even where it is added.
 - The redirects, the 404 page and the headers on Cloudflare itself. They were checked against `wrangler dev` only; the curl lines above are how to check them.
 

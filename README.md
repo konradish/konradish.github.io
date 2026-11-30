@@ -18,7 +18,7 @@ You can rebuild while the preview runs. If a page then answers 404, restart `wra
 
 A failed test means the tree must not be released.
 
-The gate takes about three minutes. Most of that is the tests of the two publishing doors, which run made-up posts through them in scratch folders. `uv run pytest -m "not doors and not migration"` leaves those out and takes about fifteen seconds; use it for work that does not touch publishing. The code is checked on Python 3.13 and 3.14 (`pyproject.toml` asks for 3.13 or newer; `uv run --python 3.13 pytest` runs the gate on the older one).
+The gate takes about three minutes. Most of that is the tests of the two publishing doors, which run made-up posts through them in scratch folders. `uv run pytest -m "not doors and not migration"` leaves those out and takes about fifteen seconds; use it for work that does not touch publishing. It is also what Cloudflare runs: the build command there is `uv run build.py && uv run pytest -m "not doors and not migration"` (changed from the full gate on 2026-11-30), which is the same gate each door runs on an essay before it pushes. The full gate, with the doors' tests, runs on the machine of whoever changes the doors. The code is checked on Python 3.13 and 3.14 (`pyproject.toml` asks for 3.13 or newer; `uv run --python 3.13 pytest` runs the gate on the older one).
 
 ## Where things live
 
