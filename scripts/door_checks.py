@@ -684,7 +684,8 @@ def a_new_essay_changes_only_its_own_files_and_the_lists(make) -> None:
         tree, first, second = Path(tmp) / "tree", Path(tmp) / "a", Path(tmp) / "b"
         rel.export(s.origin, "master", tree)
         rel.build_tree(tree, first)
-        others = sorted(p.stem for p in (tree / "content/posts").glob("*.md") if "author: bridge-2" in p.read_text())
+        others = sorted(p.stem for p in (tree / "content/posts").glob("*.md")
+                        if rel.build.split_front_matter(p)[0]["author"] == "bridge-2")   # the record's field, not a phrase in its text
         (tree / "content/posts/one-more.md").write_text(
             '---\ntitle: "One More"\nauthor: bridge-2\npublished: 2026-11-29T16:00:00Z\nexcerpt: "e"\ntags: []\nscanned: true\n---\nWords.\n')
         rel.build_tree(tree, second)
@@ -759,6 +760,7 @@ def parked_when_master_fails_the_gate(make) -> None:
     same(s.run(), 1, "exit code")
     assert drop.is_file() and not s.folders.rejected.exists()
     assert len(s.said) == 1 and "PARKED" in s.said[0] and "fails the gate: FAILED tests/test_site.py::test_home_page_weighs_under_150_kb" in s.said[0], s.said
+    assert "test_home_page_weighs_under_150_kb. The file stays in output/publish/" in s.said[0], f"the reason runs into the next sentence: {s.said[0]}"
     same(s.commits(), 1, "commits on master")
 
 
@@ -876,9 +878,13 @@ def images_go_with_the_essay_and_only_images(make) -> None:
     (s.inbox / "with-a-link").mkdir()
     (s.inbox / "with-a-link" / "secret.png").symlink_to(s.settings.deny_file)
     s.drop("with-a-link.md")
+    (s.inbox / "with-a-folder" / "page.html").mkdir(parents=True)     # a folder that a page's name would be taken for
+    (s.inbox / "with-a-folder" / "page.html" / "x.png").write_bytes(png)
+    s.drop("with-a-folder.md")
     same(s.run(), 1, "exit code")
     for name, part in [("with-a-page", "extra.html is not a picture"), ("with-a-script", "run.js is not a picture"),
-                       ("with-a-drawing", "art.svg is not a picture"), ("with-a-link", "secret.png is a symbolic link")]:
+                       ("with-a-drawing", "art.svg is not a picture"), ("with-a-link", "secret.png is a symbolic link"),
+                       ("with-a-folder", "the folder name 'page.html' must be letters, digits, hyphen and underscore (no dot)")]:
         assert part in s.reasons(name + ".md"), f"{name}: {s.reasons(name + '.md')!r}"
     same(s.commits(), 2, "commits on master")
 
@@ -1245,6 +1251,36 @@ def a_move_across_file_systems_parks_the_run(make) -> None:
     assert drop.is_file() and len(s.said) == 1 and "PARKED" in s.said[0] and "another file system" in s.said[0], s.said
 
 
+def text_a_record_cannot_keep_is_refused_not_left_to_stick(make) -> None:
+    """A title, an excerpt, a tag or a hero that holds a character a record cannot keep (a control character, half of a
+    surrogate pair, a non-character) once gave an error on every run: the file stayed in the inbox and no one was told. It
+    is refused now, with the name of the field. A hero is a file name, never a path (`../../favicon.svg` was published
+    as a picture address). A byte order mark at the start of a drop is not part of the text. A drop over the limit
+    is refused without being read."""
+    s = make()
+    refused = {
+        "title-control": ("title", dict(title="A\\x7fTitle")), "excerpt-control": ("excerpt", dict(excerpt="An\\x9bexcerpt")),
+        "title-half": ("title", dict(title="A\\uD800Title")), "title-nonchar": ("title", dict(title="A\\uFFFETitle")),
+        "tag-control": ("tags", dict(front='tags: ["a\\x7fb"]\n')),
+        "hero-up": ("hero", dict(front='hero: "../../favicon.svg"\n')), "hero-absolute": ("hero", dict(front='hero: "/etc/hostname"\n')),
+        "hero-deeper": ("hero", dict(front='hero: "sub/hero.png"\n')),
+    }
+    for key, (field, how) in refused.items():
+        s.drop(f"x-{key}.md", **how)
+    (s.inbox / "x-too-long.md").write_bytes(b"x" * (b2_publish.MAX_DROP + 1))
+    bom = s.drop("x-bom.md")
+    bom.write_bytes(b"\xef\xbb\xbf" + bom.read_bytes())
+    same(s.run(), 1, "exit code")
+    assert not s.log_has("ERROR"), s.logged
+    same(s.inbox_files(), [], "files left in the inbox")
+    for key, (field, how) in refused.items():
+        assert f"'{field}'" in s.reasons(f"x-{key}.md"), f"x-{key}: {s.reasons(f'x-{key}.md')!r}"
+        assert s.on_master(f"content/posts/x-{key}.md") is None
+    assert "longer than 200,000 bytes" in s.reasons("x-too-long.md"), s.reasons("x-too-long.md")
+    assert s.record("x-bom")["author"] == "bridge-2" and s.reasons("x-bom.md") == "", s.reasons("x-bom.md")
+    same(len(s.said), len(refused) + 2, "chat lines")
+
+
 def a_title_or_a_file_name_cannot_forge_a_line(make) -> None:
     """A title is one line wherever it is used, and a file name with a line break in it cannot start a log line."""
     s = make()
@@ -1500,6 +1536,19 @@ def the_publisher_must_be_the_code_on_master(make) -> None:
     same(s.run(), 1, "exit code")
     assert drop.is_file() and "PARKED" in s.said[0] and "this publisher is not the code on master: scripts/release.py differs" in s.said[0], s.said
     same(s.commits(), 2, "commits on master")
+    # What counts is the code the process loaded, not the files that are in the clone when the check is made: the
+    # door resets its clone to master before it checks, so the files on disk always equal master after that.
+    t = make()
+    drop = t.drop("a-new-essay.md")
+    loaded = dict(rel.RUNNING)
+    rel.RUNNING["scripts/release.py"] = b"# the release.py this process was started with, older than master's\n"
+    try:
+        same(t.run(), 1, "exit code")
+    finally:
+        rel.RUNNING.clear()
+        rel.RUNNING.update(loaded)
+    assert drop.is_file() and "this publisher is not the code on master: scripts/release.py differs" in t.said[0], t.said
+    same(t.commits(), 1, "commits on master")
 
 
 def gitleaks_reads_what_the_build_adds(make) -> None:
@@ -1784,6 +1833,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,
     a_move_across_file_systems_parks_the_run,
+    text_a_record_cannot_keep_is_refused_not_left_to_stick,
     a_title_or_a_file_name_cannot_forge_a_line,
     a_leftover_in_dist_cannot_ride,
     pushed_and_not_live_is_said_as_that,

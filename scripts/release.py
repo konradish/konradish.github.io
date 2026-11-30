@@ -53,6 +53,12 @@ if str(ROOT) not in sys.path:
 
 import build  # noqa: E402
 
+# The code this process is running, read once as it started. release() compares master's own copy with
+# these bytes and not with the files on disk: a door that resets its own clone to master after it started
+# would otherwise find the files equal to master whatever it is running.
+RUNNING = {name: (ROOT / name).read_bytes() for name in
+           ("build.py", "scripts/release.py", "scripts/b2_publish.py", "scripts/publish_post.py") if (ROOT / name).is_file()}
+
 UTC = dt.timezone.utc
 HOME = Path.home()
 SITE_REMOTE = "https://github.com/konradish/konradish.github.io.git"
@@ -95,6 +101,13 @@ FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
 IMAGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}")
+# A folder inside an image folder has no dot in its name: a folder called x.html would be taken for a page.
+FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,100}")
+# The hero is a file in the post's own folder, never a path.
+HERO_NAME = build.HERO_NAME
+# What a YAML record cannot carry: the reader refuses these (other control characters, the private-use and
+# surrogate halves, and the two characters that are not characters).
+UNKEEPABLE = re.compile("[^\t\n\r\x20-\x7e\x85\xa0-퟿-�\U00010000-\U0010ffff]")
 
 # What a door runs for "the standing gate on a tree": the tree's own tests against its own
 # build. The tests of the doors themselves are left out (they would start the doors again),
@@ -524,6 +537,13 @@ def parse_source(text: str, today: dt.date) -> tuple[dict, str]:
     fm["date"] = d
     if fm.get("hero") is not None and not isinstance(fm["hero"], str):
         raise ValueError("frontmatter 'hero' must be a file name")
+    if fm.get("hero") is not None and not HERO_NAME.fullmatch(fm["hero"]):
+        raise ValueError(f"frontmatter 'hero' must be the name of a picture in the post's folder (letters, digits, dot, hyphen, "
+                         f"underscore), not {shorter(repr(fm['hero']), 60)}")
+    for k, value in [("title", fm["title"]), ("excerpt", fm["excerpt"]), ("hero", fm.get("hero")), *(("tags", t) for t in fm["tags"])]:
+        odd = UNKEEPABLE.search(value or "")
+        if odd:
+            raise ValueError(f"frontmatter '{k}' holds a character a record cannot keep (U+{ord(odd.group(0)):04X}); use plain text")
     return fm, text[m.end():]
 
 
@@ -611,15 +631,16 @@ def map_poem(body: str) -> tuple[str, int]:
     return "".join(out), count
 
 
-def read_regular(path: Path | str, dir_fd: int | None = None) -> bytes:
+def read_regular(path: Path | str, dir_fd: int | None = None, limit: int | None = None) -> bytes:
     """The bytes of a regular file, opened so that a symbolic link is refused, not followed. With
-    dir_fd the name is read inside the folder that handle stands for."""
+    dir_fd the name is read inside the folder that handle stands for. With a limit, no more than that
+    many bytes are read: a file that is longer comes back one byte over the limit, which says so."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
         with os.fdopen(fd, "rb", closefd=False) as file:
-            return file.read()
+            return file.read() if limit is None else file.read(limit + 1)
     finally:
         os.close(fd)
 
@@ -644,8 +665,8 @@ def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> 
             try:
                 mode = os.fstat(fd).st_mode
                 if stat.S_ISDIR(mode):
-                    if not IMAGE_NAME.fullmatch(entry.name):
-                        problems.append(f"image folder: the folder name {rel_name!r} must be letters, digits, dot, hyphen and underscore")
+                    if not FOLDER_NAME.fullmatch(entry.name):
+                        problems.append(f"image folder: the folder name {rel_name!r} must be letters, digits, hyphen and underscore (no dot)")
                     else:
                         copy(fd, into / entry.name, rel_name + "/")
                 elif not stat.S_ISREG(mode):
@@ -681,8 +702,8 @@ def image_problems(folder: Path) -> list[str]:
         if path.is_symlink():
             problems.append(f"image folder: {rel} is a symbolic link")
         elif path.is_dir():
-            if not IMAGE_NAME.fullmatch(path.name):
-                problems.append(f"image folder: the folder name {rel!r} must be letters, digits, dot, hyphen and underscore")
+            if not FOLDER_NAME.fullmatch(path.name):
+                problems.append(f"image folder: the folder name {rel!r} must be letters, digits, hyphen and underscore (no dot)")
         elif not path.is_file():
             problems.append(f"image folder: {rel} is not a regular file")
         elif path.suffix.lower() not in IMAGE_TYPES or not IMAGE_NAME.fullmatch(path.name):
@@ -938,8 +959,11 @@ def write_record(tree: Path, existing: Path | None, slug: str, front: dict, body
     path = existing or tree / "content" / "posts" / f"{slug}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     text = record_text(front, body)
-    path.write_text(text, encoding="utf-8")
-    read, read_body = build.split_front_matter(path)
+    try:
+        path.write_text(text, encoding="utf-8")
+        read, read_body = build.split_front_matter(path)
+    except (UnicodeError, yaml.YAMLError, build.BuildError) as error:
+        raise Refused([f"frontmatter: a value cannot be written into a record and read back ({type(error).__name__})"]) from None
     kept = {k: (v if not isinstance(v, dt.datetime) else build.iso(v)) for k, v in front.items()}
     back = {k: (v if not isinstance(v, dt.datetime) else build.iso(v)) for k, v in read.items()}
     if back != kept or read_body != text.split("\n---\n", 1)[1]:
@@ -982,7 +1006,7 @@ def release(source: Source, door: Door, settings: Settings, *, dry_run: bool = F
         except Exception as e:
             raise Parked("git", f"cannot export {base[:7]}: {e}") from None
         for name in door.code:
-            if not (master / name).is_file() or (master / name).read_bytes() != (ROOT / name).read_bytes():
+            if not (master / name).is_file() or (master / name).read_bytes() != RUNNING.get(name, (ROOT / name).read_bytes()):
                 raise Parked("site", f"this publisher is not the code on {settings.branch}: {name} differs. "
                                      f"Run it from a clone that was just reset to origin/{settings.branch}.")
         try:

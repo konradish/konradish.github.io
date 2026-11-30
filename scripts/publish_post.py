@@ -73,7 +73,7 @@ def read_post(path: Path, settings: Settings, say: Callable[[str], None]) -> Sou
     """The file as a Source: only what is above the publish boundary, and only if it is his."""
     if not path.is_file():
         raise Refused([f"{path}: no such file"])
-    text, left_out = rel.cut_at_boundary(path.read_text(encoding="utf-8"))
+    text, left_out = rel.cut_at_boundary(path.read_text(encoding="utf-8-sig"))
     if left_out is None:
         say("Publish boundary: none in this file. All of it is published.")
     else:

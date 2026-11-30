@@ -137,6 +137,9 @@ def reached_master(waiting: dict, site: Path) -> bool:
 
 # The one shape of drop name the door reads: <slug>.md. Any other name is moved aside, never read.
 SAFE_DROP = re.compile(r"[a-z0-9][a-z0-9-]{2,80}\.md")
+# The most a drop may hold. Every scan reads all of it, and the gate refuses a page of this size anyway
+# (the page weight limit leaves room for about 140,000 bytes of essay, and Markdown does not shrink).
+MAX_DROP = 200_000
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -241,8 +244,8 @@ class Inbox:
         with os.scandir(self.fd) as entries:
             return sorted(entry.name for entry in entries if entry.name.endswith(".md"))
 
-    def read(self, name: str) -> bytes:
-        return rel.read_regular(name, dir_fd=self.fd)
+    def read(self, name: str, limit: int | None = None) -> bytes:
+        return rel.read_regular(name, dir_fd=self.fd, limit=limit)
 
     def has_folder(self, name: str) -> bool:
         """A folder or a link under the name: either is an image folder that was dropped."""
@@ -317,8 +320,13 @@ def read_drop(name: str, inbox: Inbox, settings: Settings, deny_terms: list[str]
     is an empty folder of the publisher's own: the image folder is copied there once, and that
     copy is what is scanned and what is published."""
     try:
-        # Windows line ends become plain ones, as they did when the old publisher read the file as text
-        text = inbox.read(name).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        raw = inbox.read(name, MAX_DROP)
+        if len(raw) > MAX_DROP:
+            raise Refused([f"the drop is longer than {MAX_DROP:,} bytes, which is the limit. The longest essay so far is about 25,000; "
+                           "a page this long would be over the weight limit of the site as well"])
+        # Windows line ends become plain ones, as they did when the old publisher read the file as text; a
+        # byte order mark at the start is not part of the text
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         raise Refused(["the drop is not UTF-8 text"]) from None
     except OSError:
@@ -439,7 +447,7 @@ def park(what: str, parked: Parked, settings: Settings, dry_run: bool) -> None:
     state["parked"] = mark
     rel.write_state(settings.state_file, state)
     settings.chat(f"[site-publisher] PARKED {what}: not published, and the essay is not at fault. "
-                  f"Konrad: {parked.message[:300]} "
+                  f"Konrad: {parked.message[:300].rstrip('.')}. "
                   "The file stays in output/publish/ and the publisher tries again on every run. This is said once.")
 
 
