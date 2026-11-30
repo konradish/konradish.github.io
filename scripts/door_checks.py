@@ -1264,6 +1264,33 @@ def a_refused_drop_does_not_take_the_picture_folder_of_another_drop(make) -> Non
     same(s.reasons("b-second-essay.md"), "", "reasons for the second drop")
 
 
+def a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once(make) -> None:
+    """A folder 700 levels deep ended in a RecursionError on every run, with the drop stuck in the inbox and nobody told. A
+    folder of 300 MB was copied thirty-five times before the gate refused its weight. Each is refused when the copy meets
+    the limit, with a reason that names it."""
+    s = make()
+    png = (ROOT / "static/assets/favicon/favicon-32.png").read_bytes()
+    deep = s.inbox / "deep-essay" / "/".join(["a"] * 700)
+    deep.mkdir(parents=True)
+    (deep / "x.png").write_bytes(png)
+    s.drop("deep-essay.md")
+    (s.inbox / "heavy-essay").mkdir()
+    for number in range(3):
+        with open(s.inbox / "heavy-essay" / f"big-{number}.png", "wb") as big:
+            big.truncate(100_000_000)       # a file with a hole in it: the test costs nothing, and a copy of it would not
+    s.drop("heavy-essay.md")
+    (s.inbox / "ordinary-essay" / "out" / "build").mkdir(parents=True)
+    (s.inbox / "ordinary-essay" / "out" / "build" / "x.png").write_bytes(png)
+    s.drop("ordinary-essay.md")
+    same(s.run(), 1, "exit code")
+    assert not s.log_has("ERROR"), s.logged
+    assert "nested more than" in s.reasons("deep-essay.md"), s.reasons("deep-essay.md")
+    assert f"more than {rel.PICTURES_COPY_LIMIT:,} bytes of pictures" in s.reasons("heavy-essay.md"), s.reasons("heavy-essay.md")
+    assert s.reasons("ordinary-essay.md") == "" and s.on_master("content/posts/ordinary-essay.md") is not None
+    for name in ("deep-essay", "heavy-essay"):
+        assert (s.folders.rejected / f"{name}.md").is_file() and (s.folders.rejected / name).is_dir(), name
+
+
 def odd_file_names_are_moved_aside_and_nothing_else_moves(make) -> None:
     """Only a name of lowercase letters, digits and hyphens, 3 to 81 long, then .md, is read as a drop. Any
     other name is moved to rejected/ under a name the door chooses, with a reason, and no folder of the
@@ -2001,6 +2028,7 @@ BRIDGE_2_CHECKS: list[Callable] = [
     the_publishers_folders_must_be_real_folders,
     a_drop_named_after_a_publisher_folder_moves_nothing_else,
     a_refused_drop_does_not_take_the_picture_folder_of_another_drop,
+    a_folder_of_pictures_that_is_too_deep_or_too_heavy_is_refused_at_once,
     odd_file_names_are_moved_aside_and_nothing_else_moves,
     reason_files_never_follow_links,
     the_door_keeps_the_folders_it_opened,

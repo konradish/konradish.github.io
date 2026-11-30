@@ -816,15 +816,35 @@ def read_regular(path: Path | str, dir_fd: int | None = None, limit: int | None 
         os.close(fd)
 
 
+# What a folder of pictures may hold when a door copies it. The gate's own limit for one post's pictures
+# (tests/test_site.py has the same number, and a test says so) is what a post may have: a heavier folder is refused by it
+# after the copy, and 300 MB took 35 copies of itself, 10.6 GB of temporary space (memory, on the host), to get there. Nothing a post needs is more than a few folders deep or a few hundred files.
+PICTURES_LIMIT = 1_000_000
+# A folder up to five times that is still copied, so that the gate can say what it weighs and by how much it is over (a
+# reason that names no number is one the agent cannot act on); one that is heavier than that stops the copy.
+PICTURES_COPY_LIMIT = 5 * PICTURES_LIMIT
+PICTURE_FILES_LIMIT = 200
+FOLDER_DEPTH_LIMIT = 5
+
+
+class _TooMuch(Exception):
+    """The folder is over a limit: the copy stops here, and the reason is in the problems."""
+
+
 def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> list[str]:
     """Copy a dropped folder into a place only the publisher writes, and say what is wrong with
     it. Every folder and file is opened without following a symbolic link, so a link put there
     at any moment is refused, never read. What is scanned afterwards is this copy, and so is
     what is published; a file swapped in the drop folder later changes nothing. With dir_fd the
-    source is a name inside the folder that handle stands for."""
+    source is a name inside the folder that handle stands for. The copy stops at once when the folder
+    is nested too deep, holds too many files or more bytes than the limit for one post's pictures."""
     problems: list[str] = []
+    used = {"bytes": 0, "files": 0}
 
-    def copy(folder_fd: int, into: Path, shown: str) -> None:
+    def copy(folder_fd: int, into: Path, shown: str, depth: int) -> None:
+        if depth > FOLDER_DEPTH_LIMIT:
+            problems.append(f"image folder: folders are nested more than {FOLDER_DEPTH_LIMIT} levels deep, at {shown}")
+            raise _TooMuch
         into.mkdir()
         for entry in sorted(os.scandir(folder_fd), key=lambda e: e.name):
             rel_name = f"{shown}{entry.name}"
@@ -839,15 +859,25 @@ def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> 
                     if not FOLDER_NAME.fullmatch(entry.name):
                         problems.append(f"image folder: the folder name {rel_name!r} must be letters, digits, hyphen and underscore (no dot)")
                     else:
-                        copy(fd, into / entry.name, rel_name + "/")
+                        copy(fd, into / entry.name, rel_name + "/", depth + 1)
                 elif not stat.S_ISREG(mode):
                     problems.append(f"image folder: {rel_name} is not a regular file")
                 elif Path(entry.name).suffix.lower() not in IMAGE_TYPES or not IMAGE_NAME.fullmatch(entry.name):
                     problems.append(f"image folder: {rel_name} is not a picture this site publishes "
                                     f"(allowed: {' '.join(sorted(IMAGE_TYPES))}; names of letters, digits, dot, hyphen, underscore)")
                 else:
+                    used["files"] += 1
+                    if used["files"] > PICTURE_FILES_LIMIT:
+                        problems.append(f"image folder: more than {PICTURE_FILES_LIMIT} files")
+                        raise _TooMuch
                     with os.fdopen(fd, "rb", closefd=False) as file, (into / entry.name).open("wb") as out:
-                        shutil.copyfileobj(file, out)
+                        for block in iter(lambda: file.read(1 << 16), b""):
+                            used["bytes"] += len(block)
+                            if used["bytes"] > PICTURES_COPY_LIMIT:
+                                problems.append(f"image folder: more than {PICTURES_COPY_LIMIT:,} bytes of pictures; the most one post may have is "
+                                                f"{PICTURES_LIMIT:,} (the copy stopped at {rel_name})")
+                                raise _TooMuch
+                            out.write(block)
             finally:
                 os.close(fd)
 
@@ -856,7 +886,9 @@ def hold_folder(source: Path | str, target: Path, dir_fd: int | None = None) -> 
     except OSError:
         return [f"image folder {Path(source).name}/ is a symbolic link or not a folder"]
     try:
-        copy(top, target, "")
+        copy(top, target, "", 0)
+    except _TooMuch:
+        pass
     finally:
         os.close(top)
     return problems

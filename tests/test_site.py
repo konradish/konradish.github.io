@@ -454,6 +454,10 @@ PAGE_LIMITS = {"konrad": 200_000, "bridge-2": 300_000}   # a post's HTML, styles
 PICTURES_LIMIT = 1_000_000                        # the picture files of one post
 
 
+def test_the_door_stops_copying_a_folder_of_pictures_at_the_limit_the_gate_has():
+    assert rel.PICTURES_LIMIT == PICTURES_LIMIT
+
+
 def test_home_page_weighs_under_150_kb(site):
     assert fonts_fetched(site.pages["/"]) == {SERIF, SANS}
     weight = markup_weight(site, "/") + pictures_weight(site, "/")

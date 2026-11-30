@@ -51,3 +51,48 @@ def test_a_date_that_is_not_a_date_is_refused_in_a_few_words(value):
     with pytest.raises(ValueError) as refused:
         rel.parse_source(f"---\ntitle: t\nexcerpt: e\ndate: {value}\n---\nBody.\n", TODAY)
     assert len(str(refused.value)) < 200, str(refused.value)
+
+
+# --- a folder of pictures is copied under limits ------------------------------------------------------------------
+
+import os  # noqa: E402
+
+
+def folder_size(folder) -> int:
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
+
+def test_a_folder_nested_far_too_deep_is_refused_without_a_traceback(tmp_path):
+    """700 levels of folders gave a RecursionError, every run, for ever: the drop stayed in the inbox and nobody was told."""
+    deep = tmp_path / "pictures" / "/".join(["a"] * 700)
+    deep.mkdir(parents=True)
+    (deep / "x.png").write_bytes(b"x")
+    problems = rel.hold_folder(tmp_path / "pictures", tmp_path / "held")
+    assert len(problems) == 1 and "more than" in problems[0] and "levels" in problems[0], problems
+    assert rel.folder_digest(tmp_path / "pictures") is not None    # and the fingerprint reads it too
+    ordinary = tmp_path / "ok" / "out" / "build"
+    ordinary.mkdir(parents=True)
+    (ordinary / "x.png").write_bytes(b"x")
+    assert rel.hold_folder(tmp_path / "ok", tmp_path / "held-ok") == []
+
+
+def test_a_folder_that_is_too_heavy_is_refused_before_it_is_copied(tmp_path):
+    """A folder of 300 MB took 35 copies of itself (10.6 GB of temporary space, which on the host is memory) before the gate
+    refused it for its weight. The copy stops at the limit on a post's pictures."""
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    for number in range(3):
+        with open(folder / f"big-{number}.png", "wb") as big:
+            big.truncate(200_000_000)           # sparse, so the test costs nothing
+    problems = rel.hold_folder(folder, tmp_path / "held")
+    assert len(problems) == 1 and f"{rel.PICTURES_COPY_LIMIT:,}" in problems[0] and f"{rel.PICTURES_LIMIT:,}" in problems[0], problems
+    assert folder_size(tmp_path / "held") <= rel.PICTURES_COPY_LIMIT + (1 << 16), "the copy went on past the limit"
+
+
+def test_many_small_files_are_refused_too(tmp_path):
+    folder = tmp_path / "pictures"
+    folder.mkdir()
+    for number in range(rel.PICTURE_FILES_LIMIT + 5):
+        (folder / f"p{number}.png").write_bytes(b"x")
+    problems = rel.hold_folder(folder, tmp_path / "held")
+    assert len(problems) == 1 and "files" in problems[0], problems
