@@ -198,7 +198,8 @@ def test_the_charts_sit_under_their_entry_and_his_sentence_is_whole(site):
         figures = entry.select("figure.chart")
         assert [f.svg.title["id"] for f in figures] == [f"chart-{c['id']}-t" for c in data["charts"]]
     assert len(page.select("figure.chart")) == len(CHARTS), "a chart outside the entries the files name"
-    sentence = "one batch-size setting took prompt reading from about 450 to about 1,090 tokens/s with no loss in writing speed"
+    sentence = ("raising the micro-batch size from the default 512 to 2048 took prompt reading from 445 to 1,087 tokens/s, "
+                "with no change in writing speed from an empty context.")
     assert sentence in plain(page.get_text())
     assert not page.select(".step")
 
