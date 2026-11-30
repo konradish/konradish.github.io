@@ -144,7 +144,8 @@ def test_head_has_title_description_and_canonical(site):
             assert page.find("meta", attrs={"name": "robots"})["content"] == "noindex"
         else:
             assert canonical["href"] == SITE_URL + address
-    assert {t: a for t, a in titles.items() if len(a) > 1} == {}, "two pages share a title"
+    shared = {t: a for t, a in titles.items() if len(a) > 1}
+    assert not shared, "two pages share a title: " + "; ".join(f"{title!r} is the title of {', '.join(addresses)}" for title, addresses in shared.items())
 
 
 def test_writing_page_description_is_its_opening_sentence(site):
@@ -195,7 +196,9 @@ def test_every_internal_link_resolves(site):
                 broken.append(f"{address}: {target} answers {status}")
             elif fragment and path in site.pages and not site.pages[path].find(id=fragment):
                 broken.append(f"{address}: {target} has no element with id {fragment}")
-    assert broken == []
+    # The message is on one line and holds the list, because a door gives it back to the author of a post as the reason: pytest
+    # cuts the list inside "assert [...] == []" to a few characters, and nobody could tell which link to fix.
+    assert not broken, "internal links that do not work: " + "; ".join(broken)
 
 
 def test_links_written_by_templates_are_root_absolute(site):

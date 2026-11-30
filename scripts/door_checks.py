@@ -815,13 +815,19 @@ def gate_failure_with_the_essay_is_a_reject(make) -> None:
 
 
 def the_real_gate_runs_on_both_trees(make) -> None:
-    """With the real gate on the real site: master passes it, and an essay with a dead link fails it and is rejected."""
+    """With the real gate on the real site: master passes it, and an essay with a dead link fails it and is rejected. One essay
+    does three things the gate stops, so that a gate that cuts its reasons to a few characters, as pytest did, shows: a dead
+    link, a picture with a relative address (which is /blog/chart.png), and the title of an essay that is already there."""
     s = make(full=True, gate=rel.run_gate)
     name = s.free("dead-link") + ".md"
-    s.drop(name, "A link to [a page that is not there](/no-such-page).\n")
+    s.drop(name, "A link to [a page that is not there](/no-such-page), and a picture with no place: ![a chart](chart.png)\n",
+           title=f"A Decoy Named {DECOYS[0]}")
     same(s.run(), 1, "exit code")
     reasons = s.reasons(name)
-    assert reasons.startswith("gate: FAILED tests/test_site.py::test_every_internal_link_resolves"), reasons
+    assert "gate: FAILED tests/test_site.py::test_every_internal_link_resolves" in reasons, reasons
+    assert f"/blog/{name[:-3]}: /no-such-page answers 404" in reasons, f"the reason does not say which link to fix: {reasons}"
+    assert f"/blog/{name[:-3]}: chart.png answers 404" in reasons, reasons      # a relative address is /blog/chart.png
+    assert f"two pages share a title: 'A Decoy Named {DECOYS[0]} \u00b7 Bridge-2' is the title of " in reasons, reasons
     assert not s.log_has("PARKED"), s.logged
 
 
